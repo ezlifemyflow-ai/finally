@@ -1,0 +1,28 @@
+# Keep the build context small and avoid baking secrets/dev artifacts in.
+
+.git
+.github
+.claude
+planning
+test
+scripts
+db
+*.md
+LICENSE
+.env
+.env.*
+!.env.example
+
+# Backend dev/build artifacts (never needed inside the image; the image
+# does its own `uv sync` from pyproject.toml/uv.lock).
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/.coverage
+backend/htmlcov
+**/__pycache__
+
+# Frontend dev/build artifacts (the image does its own `npm install`/`npm run build`).
+frontend/node_modules
+frontend/.next
+frontend/out

@@ -29,13 +29,34 @@ Single Docker container serving everything on port 8000:
 # Clone and configure
 cp .env.example .env
 # Add your OPENROUTER_API_KEY to .env
-
-# Run with Docker
-docker build -t finally .
-docker run -v finally-data:/app/db -p 8000:8000 --env-file .env finally
-
-# Open http://localhost:8000
 ```
+
+Then either use the start script for your platform:
+
+```bash
+# Windows (PowerShell)
+./scripts/start_windows.ps1
+
+# macOS/Linux
+./scripts/start_mac.sh
+```
+
+...or drive Docker directly:
+
+```bash
+docker build -t finally .
+docker run -d --name finally -v finally-data:/app/db -p 8000:8000 --env-file .env finally
+```
+
+Then open http://localhost:8000
+
+To stop (data persists in the `finally-data` volume):
+
+```bash
+./scripts/stop_windows.ps1   # or ./scripts/stop_mac.sh
+```
+
+Both start scripts are idempotent (safe to re-run; pass `-Build` / `--build` to force a rebuild), and both stop scripts are safe to run even if the container is already stopped.
 
 ## Environment Variables
 

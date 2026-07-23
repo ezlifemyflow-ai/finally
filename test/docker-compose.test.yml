@@ -1,0 +1,77 @@
+# E2E test infrastructure (PLAN.md section 12).
+#
+# Spins up the real, production-built FinAlly image (frontend static
+# export served by FastAPI + real backend) with LLM_MOCK=true for fast,
+# deterministic chat behavior, plus a Playwright test-runner container so
+# browser binaries never need to live in the production image.
+#
+# Usage:
+#   docker compose -f test/docker-compose.test.yml up --build \
+#     --abort-on-container-exit --exit-code-from playwright
+#   docker compose -f test/docker-compose.test.yml down -v
+#
+# The app's DB is intentionally NOT bind-mounted to the repo's `db/`
+# volume -- it uses a throwaway named volume scoped to this compose
+# project so every test run starts from a clean, freshly-seeded database
+# ($10k cash, 10 default tickers, no positions) and never touches
+# `finally-data` (the real dev/prod volume).
+#
+# NOTE on tests/07-sse-resilience.spec.ts: that spec verifies SSE
+# reconnection by actually restarting the app container mid-test (`docker
+# restart`), because Chromium's network-offline emulation does not
+# interrupt an already-established SSE stream (verified by hand -- see
+# that spec's header comment for details). Restarting a container from
+# *inside* another container requires the Docker CLI + the host's Docker
+# socket mounted in -- the `playwright` service below does this
+# (`/var/run/docker.sock`) and installs the `docker` CLI at container
+# start. This was verified working when the whole suite is run directly
+# on the host against `docker run` (see test/README notes / the
+# Integration Tester's report for the exact commands); the docker-in-
+# docker path here is provided for completeness but wasn't re-verified in
+# this environment (Docker Desktop's Windows/WSL2 socket-in-container
+# semantics vary), so if it doesn't work in your setup, run 07 directly on
+# the host instead (`BASE_URL=... E2E_APP_CONTAINER=... npx playwright
+# test tests/07-sse-resilience.spec.ts`).
+services:
+  finally-under-test:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: finally:test
+    container_name: finally-e2e-under-test
+    environment:
+      - LLM_MOCK=true
+      - OPENROUTER_API_KEY=unused-in-mock-mode
+      - MASSIVE_API_KEY=
+    volumes:
+      - finally-test-data:/app/db
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  playwright:
+    image: mcr.microsoft.com/playwright:v1.48.0-jammy
+    working_dir: /work
+    volumes:
+      - ..:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - BASE_URL=http://finally-under-test:8000
+      - E2E_APP_CONTAINER=finally-e2e-under-test
+      - CI=true
+    depends_on:
+      finally-under-test:
+        condition: service_healthy
+    entrypoint: ["bash", "-c"]
+    command:
+      - >
+        (command -v docker || (apt-get update && apt-get install -y --no-install-recommends docker.io)) > /dev/null 2>&1;
+        cd test && npm install && npx playwright test
+
+volumes:
+  finally-test-data:

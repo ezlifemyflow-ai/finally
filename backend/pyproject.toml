@@ -10,6 +10,11 @@ dependencies = [
     "numpy>=2.0.0",
     "massive>=1.0.0",
     "rich>=13.0.0",
+    # Pinned below 1.92: from 1.92 onward litellm ships a Rust extension
+    # (litellm-rust) with no prebuilt Windows wheel, which fails to build
+    # from source without a full Rust+MSVC toolchain. <1.92 ships a pure
+    # Python `py3-none-any` wheel.
+    "litellm>=1.55.0,<1.92",
 ]
 
 [project.optional-dependencies]
@@ -18,6 +23,7 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.7.0",
+    "httpx>=0.27.0",
 ]
 
 [build-system]
@@ -25,7 +31,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["app"]
+packages = ["app", "db"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -44,7 +50,7 @@ select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]  # Line too long (handled by formatter)
 
 [tool.coverage.run]
-source = ["app"]
+source = ["app", "db"]
 omit = ["tests/*"]
 
 [tool.coverage.report]
