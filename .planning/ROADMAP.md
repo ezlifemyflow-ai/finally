@@ -1,0 +1,77 @@
+# Roadmap: FinAlly Hardening
+
+## Overview
+
+FinAlly's full v1 feature set (live market data, portfolio trading, watchlist, AI chat, terminal UI, Docker packaging, E2E suite) is already built and merged. This milestone doesn't add features — it hardens what exists: closing the frontend unit-test gap, cleaning up repository hygiene issues (stale docs, wrongly-tracked binaries/dependencies), removing latent data-correctness footguns in the backend, and verifying the documented Docker/local-run deployment flow actually works end-to-end. The milestone ends when the full test suite (backend + frontend) is green and the app is demonstrably solid, not just "mostly working."
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim
+- [ ] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist
+- [ ] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks
+- [ ] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green
+
+## Phase Details
+
+### Phase 1: Repository Hygiene & Documentation Accuracy
+**Goal**: The repository accurately reflects tracked source vs. generated/runtime artifacts, and backend documentation matches actual behavior.
+**Depends on**: Nothing (first phase)
+**Requirements**: HYG-01, HYG-02, HYG-03
+**Success Criteria** (what must be TRUE):
+  1. `git ls-files` no longer lists any file under `test/node_modules/` (already gitignored going forward; local working copy is unaffected)
+  2. `git ls-files` no longer lists `db/finally.db` (the runtime SQLite file remains on disk and functional; only its git tracking is removed)
+  3. `backend/CLAUDE.md`'s API Layer section accurately states that the built static export is served by `app/main.py`, with no stale claim that it "is not wired yet"
+  4. Existing backend and frontend test suites still pass unaffected by these hygiene-only changes
+**Plans**: TBD
+
+### Phase 2: Data Integrity Hardening
+**Goal**: The two-DB-connection-entry-point footgun, unbounded append-only table growth, and unbounded watchlist size no longer carry latent data-correctness or scaling risk.
+**Depends on**: Nothing (independent of Phase 1; backend-only changes)
+**Requirements**: DATA-01, DATA-02, DATA-03
+**Success Criteria** (what must be TRUE):
+  1. A developer adding a new route or background task reaching for a DB connection cannot easily reach for the seeding/reseed-capable `get_connection()` by accident — the correct per-request/background-task path is structurally favored, not just documented
+  2. `trades`, `portfolio_snapshots`, and `chat_messages` have a retention or pagination guardrail in place — `GET /api/portfolio/history` returns a bounded result set even against a long-running container's history
+  3. Adding a ticker beyond a defined maximum watchlist size is rejected with a clear error, whether attempted via `POST /api/watchlist` or via the LLM's `watchlist_changes`
+  4. Full backend pytest suite passes (192+/192, including new tests covering all three fixes above)
+**Plans**: TBD
+
+### Phase 3: Frontend Test Coverage
+**Goal**: Every currently-untested frontend component and hook has unit test coverage, closing the isolation/speed gap between the existing E2E safety net and fast component-level tests.
+**Depends on**: Nothing (independent of Phase 1 and Phase 2; frontend-only changes)
+**Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-06, TEST-07, TEST-08, TEST-09, TEST-10, TEST-11, TEST-12, TEST-13
+**Success Criteria** (what must be TRUE):
+  1. All 13 previously-untested components/hooks (`MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`) have a co-located `.test.tsx`/`.test.ts` file
+  2. `PriceStreamContext`'s test suite includes a regression test that pushes more than 264 price ticks and asserts no crash — the specific array-mutation bug the current implementation was built to fix
+  3. `npm test` (vitest run) passes with 0 failures across the full frontend suite, including all newly added tests
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 4: Deployment Verification & Quality Gate
+**Goal**: The documented Docker/local-run flow works exactly as PLAN.md describes, and the full test suite (backend + frontend) is confirmed green as the final release bar for this milestone.
+**Depends on**: Phase 2, Phase 3 (verifies the full built app including the backend hardening and new frontend test coverage from those phases)
+**Requirements**: DEPLOY-01, DEPLOY-02, DEPLOY-03, DEPLOY-04, QUAL-01, QUAL-02
+**Success Criteria** (what must be TRUE):
+  1. `docker build` succeeds for the full multi-stage image with no errors
+  2. A running container (via `docker run` or `scripts/start_windows.ps1`) serves the built static export at `/`, all `/api/*` REST routes, and the `/api/stream/prices` SSE endpoint — all reachable on port 8000 from one container
+  3. `scripts/start_windows.ps1` and `scripts/stop_windows.ps1` are idempotent — running each twice in a row produces no errors and leaves the correct end state (container running / container stopped, data volume preserved)
+  4. The `.env` flow works end-to-end: the simulator runs by default with no `MASSIVE_API_KEY` set, `LLM_MOCK=true` produces deterministic mock chat responses, and `OPENROUTER_API_KEY` is used for real LLM calls when present and `LLM_MOCK` is unset
+  5. Full backend pytest suite (192+/192) and full frontend vitest suite pass together as the final combined baseline for this milestone
+**Plans**: TBD
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Repository Hygiene & Documentation Accuracy | 0/TBD | Not started | - |
+| 2. Data Integrity Hardening | 0/TBD | Not started | - |
+| 3. Frontend Test Coverage | 0/TBD | Not started | - |
+| 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
