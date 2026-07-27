@@ -1,0 +1,97 @@
+# Requirements: FinAlly Hardening
+
+**Defined:** 2026-07-28
+**Core Value:** The app already runs end-to-end locally — the one thing that must be true at the end of this milestone is that it's demonstrably solid (tests green, repo clean, no known data-correctness footguns left unaddressed), not just "mostly working."
+
+## v1 Requirements
+
+Requirements for this hardening milestone. Each maps to roadmap phases. Source: `.planning/codebase/CONCERNS.md` (post-merge codebase audit) plus user priority selection during initialization.
+
+### Frontend Test Coverage
+
+- [ ] **TEST-01**: `MainChart` component has unit test coverage
+- [ ] **TEST-02**: `ChatMessageBubble` component has unit test coverage
+- [ ] **TEST-03**: `ConnectionDot` component has unit test coverage
+- [ ] **TEST-04**: `Header` component has unit test coverage
+- [ ] **TEST-05**: `PnlChart` component has unit test coverage
+- [ ] **TEST-06**: `PortfolioHeatmap` component has unit test coverage
+- [ ] **TEST-07**: `TickerTape` component has unit test coverage
+- [ ] **TEST-08**: `TradeBar` component has unit test coverage
+- [ ] **TEST-09**: `Sparkline` component has unit test coverage
+- [ ] **TEST-10**: `PriceStreamContext` has unit test coverage, including a regression test for the >264-tick array-mutation bug it was built to fix
+- [ ] **TEST-11**: `usePortfolio` hook has unit test coverage
+- [ ] **TEST-12**: `usePortfolioHistory` hook has unit test coverage
+- [ ] **TEST-13**: `useWatchlist` hook has unit test coverage
+
+### Repository Hygiene
+
+- [ ] **HYG-01**: `test/node_modules/` is removed from git tracking (already gitignored going forward; no functional change)
+- [ ] **HYG-02**: `db/finally.db` is removed from git tracking (a runtime SQLite file, not source)
+- [ ] **HYG-03**: `backend/CLAUDE.md`'s stale claim that static frontend serving "is not wired yet" is corrected to match `backend/app/main.py`
+
+### Data Integrity
+
+- [ ] **DATA-01**: The two DB connection entry points (`db.get_connection()` vs `app.db_utils.open_conn()`) are resolved so misusing the wrong one post-startup is structurally harder, not just documented
+- [ ] **DATA-02**: Unbounded growth of `trades`, `portfolio_snapshots`, and `chat_messages` has a retention or pagination guardrail
+- [ ] **DATA-03**: The watchlist has an enforced maximum size, applied to both manual `POST /api/watchlist` and LLM-driven `watchlist_changes`
+
+### Deployment Verification
+
+- [ ] **DEPLOY-01**: `docker build` succeeds for the full multi-stage app image
+- [ ] **DEPLOY-02**: `docker run` serves the full app correctly on port 8000 — static frontend, `/api/*` routes, and `/api/stream/prices` SSE all reachable from a single running container
+- [ ] **DEPLOY-03**: `scripts/start_windows.ps1` and `scripts/stop_windows.ps1` work as PLAN.md documents (idempotent, correct volume/port mapping)
+- [ ] **DEPLOY-04**: The `.env` flow (`OPENROUTER_API_KEY`, `MASSIVE_API_KEY`, `LLM_MOCK`) works end-to-end as documented — simulator-by-default, Massive when keyed, mock LLM when flagged
+
+### Quality Bar
+
+- [ ] **QUAL-01**: Full backend test suite passes (192/192 baseline maintained through every change in this milestone)
+- [ ] **QUAL-02**: Full frontend test suite passes, including all new coverage added under TEST-01 through TEST-13
+
+## v2 Requirements
+
+None. Items explicitly deferred beyond this milestone (multi-user auth, real deployment, new product features, `/api/chat` rate limiting) are tracked in `.planning/PROJECT.md`'s Out of Scope section with rationale, not as a future v2 — they're excluded by design for this course project, not merely postponed.
+
+## Out of Scope
+
+See `.planning/PROJECT.md` — Out of Scope section (multi-user auth, real deployment beyond localhost, new v1+ features, production rate limiting).
+
+## Traceability
+
+Which phases cover which requirements. Updated during roadmap creation.
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| TEST-01 | TBD | Pending |
+| TEST-02 | TBD | Pending |
+| TEST-03 | TBD | Pending |
+| TEST-04 | TBD | Pending |
+| TEST-05 | TBD | Pending |
+| TEST-06 | TBD | Pending |
+| TEST-07 | TBD | Pending |
+| TEST-08 | TBD | Pending |
+| TEST-09 | TBD | Pending |
+| TEST-10 | TBD | Pending |
+| TEST-11 | TBD | Pending |
+| TEST-12 | TBD | Pending |
+| TEST-13 | TBD | Pending |
+| HYG-01 | TBD | Pending |
+| HYG-02 | TBD | Pending |
+| HYG-03 | TBD | Pending |
+| DATA-01 | TBD | Pending |
+| DATA-02 | TBD | Pending |
+| DATA-03 | TBD | Pending |
+| DEPLOY-01 | TBD | Pending |
+| DEPLOY-02 | TBD | Pending |
+| DEPLOY-03 | TBD | Pending |
+| DEPLOY-04 | TBD | Pending |
+| QUAL-01 | TBD | Pending |
+| QUAL-02 | TBD | Pending |
+
+**Coverage:**
+- v1 requirements: 25 total
+- Mapped to phases: 0 (pending roadmap creation)
+- Unmapped: 25 ⚠️
+
+---
+*Requirements defined: 2026-07-28*
+*Last updated: 2026-07-28 after initial definition*
