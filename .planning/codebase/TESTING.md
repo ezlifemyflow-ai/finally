@@ -2,251 +2,291 @@
 
 **Analysis Date:** 2026-07-27
 
-## Scope Note
-
-Only the backend market-data subsystem has tests today (`backend/tests/market/`, 73 tests, mirroring `backend/app/market/`). There are no tests yet for API routes, services, LLM/chat integration, or the database layer — those modules don't exist as source yet either (see `CONVENTIONS.md` scope note). There is no frontend project yet (`frontend/` is empty), so no frontend testing framework is configured. The E2E strategy described in `planning/PLAN.md` §12 (Playwright + `docker-compose.test.yml` in `test/`) is not yet implemented — `test/` exists as an empty directory. The patterns below reflect the established backend unit/integration testing approach to replicate as the rest of the system is built.
+This codebase has three independent test suites: backend unit tests (pytest), frontend component/hook tests (Vitest + React Testing Library), and a full-stack E2E suite (Playwright, in the top-level `test/` directory, run against a real built Docker image). They do not share tooling or fixtures.
 
 ## Test Framework
 
+### Backend - pytest
+
 **Runner:**
-- `pytest` >= 8.3.0, config in `backend/pyproject.toml` under `[tool.pytest.ini_options]`
-- `testpaths = ["tests"]`, `python_files = ["test_*.py"]`, `python_classes = ["Test*"]`, `python_functions = ["test_*"]`
-- `pytest-asyncio` >= 0.24.0, `asyncio_mode = "auto"` (no `@pytest.mark.asyncio` strictly required on individual functions when `asyncio_mode = auto`, though the codebase still marks async test classes explicitly — see below), `asyncio_default_fixture_loop_scope = "function"`
-- `pytest-cov` >= 5.0.0 for coverage reporting
+- `pytest>=8.3.0` + `pytest-asyncio>=0.24.0` + `pytest-cov>=5.0.0`, declared under `[project.optional-dependencies] dev` in `backend/pyproject.toml`.
+- Config: `[tool.pytest.ini_options]` in `backend/pyproject.toml` - `testpaths = ["tests"]`, `python_files = ["test_*.py"]`, `python_classes = ["Test*"]`, `python_functions = ["test_*"]`, `asyncio_mode = "auto"` (async `def test_*` functions run without an explicit `@pytest.mark.asyncio` decorator).
 
-**Assertion Library:**
-- Plain `assert` statements (pytest's assertion rewriting) — no separate assertion library (no `unittest.TestCase`, no `hamcrest`)
-
-**Mocking:**
-- `unittest.mock` — `MagicMock`, `patch`, `patch.object`, `patch.dict` (standard library, no `pytest-mock` dependency)
-
-**Run Commands** (from `backend/CLAUDE.md`, run from `backend/`):
+**Run Commands:**
 ```bash
-uv run --extra dev pytest -v              # All tests, verbose
-uv run --extra dev pytest --cov=app       # With coverage
-uv run --extra dev ruff check app/ tests/ # Lint (not tests, but run alongside)
+cd backend
+uv sync --extra dev                          # Install test/lint deps
+uv run --extra dev pytest -v                  # Run all tests
+uv run --extra dev pytest --cov=app           # With coverage
+uv run --extra dev pytest tests/services/     # One subsystem
+uv run --extra dev ruff check app/ db/ tests/ # Lint
 ```
 
-Coverage with missing-line detail (used for this analysis):
+**Scale:** 192 `test_*` functions across 20 test files (`backend/tests/`) as of this analysis.
+
+### Frontend - Vitest + React Testing Library
+
+**Runner:**
+- `vitest@^2.1.8`, config at `frontend/vitest.config.ts`: `environment: "jsdom"`, `setupFiles: ["./src/test/setup.ts"]`, `globals: true`, `css: false`.
+- Assertion/DOM matchers: `@testing-library/jest-dom` (registered via `frontend/src/test/setup.ts`'s `import "@testing-library/jest-dom/vitest"`).
+- Rendering/interaction: `@testing-library/react` + `@testing-library/user-event`.
+
+**Run Commands:**
 ```bash
-uv run --extra dev pytest --cov=app --cov-report=term-missing -q
+cd frontend
+npm install
+npm test          # vitest run (single pass, CI mode)
+npm run test:watch # vitest (watch mode)
 ```
+
+**Note:** `node_modules` is not installed in this checkout, so the frontend suite could not be executed live during this analysis - patterns below are derived from static reading of the test files themselves.
+
+### E2E - Playwright (test/)
+
+**Runner:**
+- `@playwright/test@^1.48.0`, isolated `package.json` at `test/package.json` (deliberately separate from `frontend/package.json` - "test tooling, not app code").
+- Config: `test/playwright.config.ts`. Points at an already-running container; this config never builds or starts the app - that is `test/docker-compose.test.yml`'s job. `baseURL` defaults to `http://localhost:8000`, overridable via `BASE_URL` env var. `fullyParallel: false`, `workers: 1`, `retries: 0` - tests are intentionally sequential and order-dependent. Chromium only, viewport 1600x1000 (desktop-first per PLAN.md).
+
+**Run Commands:**
+```bash
+# Full containerized run (spins up app + Playwright container):
+docker compose -f test/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from playwright
+docker compose -f test/docker-compose.test.yml down -v
+
+# Against an already-running container on the host:
+cd test
+npm install
+npx playwright test
+npx playwright test --headed
+npx playwright show-report
+```
+
+**Environment:** The containerized app under test runs with `LLM_MOCK=true` (`test/docker-compose.test.yml`), against a throwaway named Docker volume (`finally-test-data`) - never the real dev/prod `db/` volume - so every run starts from a clean, freshly-seeded DB ($10k cash, 10 default tickers, no positions, no chat history).
 
 ## Test File Organization
 
-**Location:**
-- Fully separate test tree, not co-located: `backend/tests/` mirrors `backend/app/` one level down — `backend/tests/market/test_cache.py` tests `backend/app/market/cache.py`
-- Every test directory (and `tests/` itself) has an `__init__.py`, making tests regular importable packages
-- One shared root fixture file: `backend/tests/conftest.py`
+**Backend:**
+- Tests live in `backend/tests/`, mirroring `backend/app/`'s and `backend/db/`'s package structure 1:1: `tests/api/`, `tests/db/`, `tests/llm/`, `tests/market/`, `tests/services/`.
+- Naming: `test_<module_under_test>.py`, e.g. `app/llm/client.py` -> `tests/llm/test_client.py`. `tests/market/test_simulator_source.py` tests `SimulatorDataSource`'s integration with `PriceCache` beyond `test_simulator.py`'s pure-math tests.
+- Each subdirectory that needs shared fixtures has its own `conftest.py` (`tests/api/conftest.py`, `tests/db/conftest.py`, `tests/services/conftest.py`) in addition to the root `tests/conftest.py`.
 
-**Naming:**
-- Test file: `test_<module_name>.py` matching the source module 1:1, e.g. `test_cache.py` ↔ `cache.py`, `test_massive.py` ↔ `massive_client.py` (shortened, not strictly 1:1 in this one case)
-- Two test files may target the same source module when testing different concerns: `test_simulator.py` (pure GBM math on `GBMSimulator`, no asyncio) vs `test_simulator_source.py` (async lifecycle of `SimulatorDataSource`)
-- Test class: `Test<ClassUnderTest>` wrapping all cases for that class, with a one-line docstring: `"""Unit tests for the PriceCache."""`
-- Test function: `test_<behavior_description>`, snake_case, descriptive of the scenario — `test_first_update_is_flat`, `test_malformed_snapshot_skipped`, `test_creates_simulator_when_api_key_whitespace`
+**Frontend:**
+- Co-located: every test file sits next to the module it tests, same base name - `WatchlistPanel.tsx` + `WatchlistPanel.test.tsx` in `components/watchlist/`, `usePriceFlash.ts` + `usePriceFlash.test.ts` in `hooks/`.
+- Shared test-only helpers live in `frontend/src/test/`: `setup.ts` (global setup, run once) and `mockEventSource.ts` (a reusable `EventSource` polyfill for jsdom, shared by any test exercising the SSE-driven `PriceStreamContext`).
+- Only 6 test files currently exist (`ChatPanel.test.tsx`, `PositionsTable.test.tsx`, `WatchlistPanel.test.tsx`, `WatchlistRow.test.tsx`, `usePriceFlash.test.ts`) - most components (`MainChart.tsx`, `PnlChart.tsx`, `PortfolioHeatmap.tsx`, `TradeBar.tsx`, `Header.tsx`, `TickerTape.tsx`, `ConnectionDot.tsx`) and hooks (`usePortfolio.ts`, `usePortfolioHistory.ts`) have no dedicated test file yet.
 
-**Structure:**
-```
-backend/tests/
-├── __init__.py
-├── conftest.py              # shared fixtures (currently: event_loop_policy)
-└── market/
-    ├── __init__.py
-    ├── test_cache.py            # PriceCache unit tests
-    ├── test_models.py           # PriceUpdate dataclass unit tests
-    ├── test_factory.py          # create_market_data_source() env-var branching
-    ├── test_simulator.py        # GBMSimulator math (sync)
-    ├── test_simulator_source.py # SimulatorDataSource async lifecycle
-    └── test_massive.py          # MassiveDataSource with mocked REST client
-```
+**E2E:**
+- `test/tests/`, one spec file per user-facing scenario from PLAN.md section 12, numerically prefixed to convey intended run order: `01-fresh-start.spec.ts`, `02-watchlist.spec.ts`, `03-buy.spec.ts`, `04-sell.spec.ts`, `05-visualization.spec.ts`, `06-chat.spec.ts`, `07-sse-resilience.spec.ts`.
+- `test/tests/helpers.ts` centralizes all page-object-style locators (`watchlistSection`, `positionRow`, `apiPortfolio`, `gotoApp`, etc.) and default fixtures (`DEFAULT_TICKERS`) - new specs should reuse these rather than re-deriving selectors.
 
 ## Test Structure
 
-**Suite Organization** (one class per subject, methods grouped by behavior):
+**Backend - class-per-scenario-group, method-per-case:**
 ```python
-"""Tests for PriceCache."""
+class TestExecuteTradeBuy:
+    def test_buy_success_updates_cash_and_position(self, conn, cache):
+        cache.update("AAPL", 150.0)
+        result = execute_trade(conn, cache, "AAPL", "buy", 10)
+        assert result["trade"]["ticker"] == "AAPL"
+        ...
 
-from app.market.cache import PriceCache
-
-
-class TestPriceCache:
-    """Unit tests for the PriceCache."""
-
-    def test_update_and_get(self):
-        """Test updating and getting a price."""
-        cache = PriceCache()
-        update = cache.update("AAPL", 190.50)
-        assert update.ticker == "AAPL"
-        assert update.price == 190.50
-        assert cache.get("AAPL") == update
+    def test_weighted_average_cost_across_multiple_buys(self, conn, cache):
+        ...
 ```
-(`backend/tests/market/test_cache.py`)
+`Test*` classes group related cases (`TestGetPortfolioState`, `TestExecuteTradeBuy`, `TestCallLLMSuccess`, `TestCallLLMFailureModes`); each `test_*` method is a single, narrowly-scoped assertion story with a descriptive name that doubles as documentation.
 
-**Async suite pattern** — mark the whole class, not individual methods:
-```python
-@pytest.mark.asyncio
-class TestSimulatorDataSource:
-    """Integration tests for the SimulatorDataSource."""
-
-    async def test_start_populates_cache(self):
-        cache = PriceCache()
-        source = SimulatorDataSource(price_cache=cache, update_interval=0.1)
-        await source.start(["AAPL", "GOOGL"])
-        assert cache.get("AAPL") is not None
-        await source.stop()
+**Frontend - describe/it, one behavior per it:**
+```typescript
+describe("usePriceFlash", () => {
+  it("does not flash on the very first observed price (no prior baseline to compare)", () => {
+    const { result } = renderHook(() => usePriceFlash(makeUpdate(100, "up")));
+    expect(result.current.token).toBe(0);
+  });
+});
 ```
-(`backend/tests/market/test_simulator_source.py`)
+`it(...)` descriptions are full sentences describing observable behavior, not implementation. `beforeEach`/`afterEach` install/tear down global mocks (`installMockEventSource()` / `vi.unstubAllGlobals()`).
 
-**Patterns:**
-- No shared `setUp`/fixtures for simple unit tests — each test method constructs its own fresh instance inline (`cache = PriceCache()`) at the top; this favors readability/isolation over DRY
-- Async tests that start a background task always call `await source.stop()` explicitly at the end (manual teardown, no fixture/context-manager wrapper) to avoid leaking asyncio tasks between tests
-- Timing-dependent tests use short, deliberately-tuned intervals (`update_interval=0.05`) and `await asyncio.sleep(0.3)` to observe multiple update cycles without slowing the suite meaningfully — see `test_prices_update_over_time`, `test_custom_update_interval`
-- Idempotency is explicitly tested for lifecycle methods: `test_stop_is_idempotent` calls `await source.stop()` twice and asserts no exception
-- Input normalization is tested directly and separately from business logic: `test_add_ticker_uppercase_normalization`, `test_add_ticker_strips_whitespace`
+**E2E - test.describe.serial, numbered top-level comment linking back to PLAN.md:**
+```typescript
+// PLAN.md section 12: "Buy shares: cash decreases, position appears in the
+// positions table, portfolio updates." Buys 10 AAPL -- this position is
+// intentionally left open so later specs (05-visualization) can rely on it.
+test.describe.serial("3. Buy shares", () => {
+  test("buying AAPL decreases cash by exactly qty * fill price and creates the position", async ({ page }) => {
+    ...
+  });
+});
+```
+**Critical convention:** E2E specs are stateful across files by design - `workers: 1`, `fullyParallel: false`, and specs are numbered so later specs (e.g. `05-visualization`) depend on state left behind by earlier ones (e.g. `03-buy`'s open AAPL position). Do not parallelize or reorder E2E specs without checking cross-spec dependencies documented in each spec's header comment.
 
 ## Mocking
 
-**Framework:** `unittest.mock` (`MagicMock`, `patch`, `patch.object`, `patch.dict`) — no `pytest-mock`, `responses`, or `httpx` mocking libraries.
+### Backend
 
-**Patterns:**
-
-Mocking environment variables (factory branching logic):
+**Network/LLM calls - `monkeypatch.setattr`, never mock frameworks:**
 ```python
-def test_creates_massive_when_api_key_set(self):
-    cache = PriceCache()
-    with patch.dict(os.environ, {"MASSIVE_API_KEY": "test-key"}, clear=True):
-        source = create_market_data_source(cache)
-    assert isinstance(source, MassiveDataSource)
+monkeypatch.setattr(
+    "app.llm.client.completion", lambda **kwargs: _FakeResponse(json.dumps(payload))
+)
 ```
-(`backend/tests/market/test_factory.py`) — always uses `clear=True` to guarantee a clean environment regardless of the host machine's actual env vars.
+Patches the imported symbol at its use site (`app.llm.client.completion`), not at its definition site (`litellm.completion`). `tests/llm/test_client.py` never calls the real network; `backend/CLAUDE.md` states a real OpenRouter/Cerebras call was only ever smoke-tested by hand, not part of the automated suite.
 
-Mocking an external SDK response with a small factory helper:
+**Market data source - a hand-written fake, not a mock library:**
+`tests/conftest.py` defines `FakeMarketDataSource(MarketDataSource)`, a full deterministic implementation of the same abstract interface the real `SimulatorDataSource`/`MassiveDataSource` implement, seeded with fixed known prices (`KNOWN_PRICES = {"AAPL": 150.0, "GOOGL": 100.0}` in `tests/api/conftest.py`) instead of GBM-randomized ones - this is what makes trade/valuation assertions exact rather than range-based. Reuse `FakeMarketDataSource` for any new test that needs a `MarketDataSource` without touching the real simulator.
+
+**Database - always a real temp-file SQLite DB, never `:memory:` for app-level tests:**
 ```python
-def _make_snapshot(ticker: str, price: float, timestamp_ms: int) -> MagicMock:
-    """Create a mock Massive snapshot object."""
-    snap = MagicMock()
-    snap.ticker = ticker
-    snap.last_trade = MagicMock()
-    snap.last_trade.price = price
-    snap.last_trade.timestamp = timestamp_ms
-    return snap
+@pytest.fixture
+def conn(tmp_path) -> sqlite3.Connection:
+    connection = get_connection(tmp_path / "finally.db")
+    yield connection
+    connection.close()
 ```
-Then patch the internal fetch method rather than the SDK client itself:
+`:memory:` is explicitly rejected by `app.db_utils.open_conn` and by `create_app(db_path=...)` (raises `ValueError`) because per-request connections can't share an in-memory DB across separate `sqlite3.connect()` calls - every test uses pytest's `tmp_path` fixture for a real, isolated file instead. Never point a test at the real `db/finally.db`, and never share a DB path across tests.
+
+**FastAPI route tests - TestClient + full dependency injection via create_app(...):**
 ```python
-with patch.object(source, "_fetch_snapshots", return_value=mock_snapshots):
-    await source._poll_once()
+@pytest.fixture
+def app(db_path, price_cache, market_source):
+    return create_app(
+        db_path=db_path, price_cache=price_cache, market_source=market_source,
+        snapshot_interval=10_000.0,
+    )
+
+@pytest.fixture
+def client(app):
+    with TestClient(app) as test_client:
+        yield test_client
 ```
-(`backend/tests/market/test_massive.py`) — the convention is to isolate the network boundary (`_fetch_snapshots`) as its own private method specifically so tests can patch just that seam instead of mocking the whole third-party client.
+`create_app()` accepts `db_path`/`price_cache`/`market_source`/`snapshot_interval` as constructor parameters specifically so tests can inject fakes without any monkeypatching of internals - the project's primary DI seam for route-level tests.
 
-Patching a class constructor used inside a method under test:
-```python
-with patch("app.market.massive_client.RESTClient"):
-    with patch.object(source, "_fetch_snapshots", return_value=[]):
-        await source.start(["AAPL"])
+### Frontend
+
+**Global browser API - vi.stubGlobal + a hand-written class, not jsdom polyfill packages:**
+```typescript
+export function installMockEventSource() {
+  MockEventSource.reset();
+  vi.stubGlobal("EventSource", MockEventSource);
+}
 ```
-— patch target is the fully-qualified path *where the name is looked up* (`app.market.massive_client.RESTClient`), not where `RESTClient` is defined.
+`frontend/src/test/mockEventSource.ts` implements a minimal `EventSource` (jsdom has none natively) with `.emit(data)` / `.emitError()` / `.emitOpen()` helper methods that tests call to simulate server pushes, exercising `PriceStreamContext`'s real `onmessage`/`onerror`/`onopen` wiring. Call `installMockEventSource()` in `beforeEach` and `vi.unstubAllGlobals()` in `afterEach` for any test that renders a component using `usePriceStream`/`PriceStreamProvider`.
 
-**What to Mock:**
-- External network/SDK boundaries only (`RESTClient`, `_fetch_snapshots` for the Massive/Polygon.io API)
-- Environment variables that drive branching logic (`os.environ` via `patch.dict`)
+**Module mocking - vi.mock with an inline factory, for the API client:**
+```typescript
+vi.mock("@/lib/api", () => ({
+  api: { chat: vi.fn() },
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status = 400) { super(message); this.status = status; }
+  },
+}));
+```
+Used in `ChatPanel.test.tsx` to avoid real network calls. `vi.mocked(api.chat).mockReset()` in `beforeEach`, then `.mockResolvedValue(...)` / `.mockRejectedValue(...)` / `.mockReturnValue(new Promise(...))` per test to control timing.
 
-**What NOT to Mock:**
-- Internal collaborators are used for real, not mocked — `PriceCache`, `GBMSimulator`, `SimulatorDataSource` are always instantiated as real objects in tests, even in "integration"-style async tests. There is no mocking of internal application classes.
-- `numpy` random generation is not mocked/seeded in simulator tests — tests assert statistical/structural properties (e.g., "version incremented", "price is a float within a plausible range") rather than exact values, since GBM output is inherently random.
+**Dependency injection over module mocking - the preferred pattern for hook-driven components:**
+Rather than mocking `useWatchlist` as a module, `WatchlistPanel` takes the hook's return value as a prop (`watchlist: ReturnType<typeof useWatchlist>`), so `WatchlistPanel.test.tsx` just constructs a plain object:
+```typescript
+function makeWatchlist(overrides: Partial<ReturnType<typeof useWatchlist>> = {}): ReturnType<typeof useWatchlist> {
+  return {
+    tickers: ["AAPL", "GOOGL"], loading: false, error: null,
+    addTicker: vi.fn().mockResolvedValue(true),
+    removeTicker: vi.fn().mockResolvedValue(true),
+    refresh: vi.fn().mockResolvedValue(undefined),
+    actionError: null,
+    ...overrides,
+  };
+}
+```
+Prefer this pattern for new components that consume a data-fetching hook: accept the hook's result as a prop, and let a parent (or `page.tsx`) call the real hook - it avoids `vi.mock` entirely and gives tests full, type-checked control over every state permutation.
+
+### E2E
+
+No mocking at the browser/Playwright level - Playwright drives a real Chromium against the real containerized app. The only "mock" is server-side: `LLM_MOCK=true` swaps the real OpenRouter/Cerebras call for `app/llm/mock.py`'s deterministic responder, so `06-chat.spec.ts` can assert on exact, reproducible chat behavior (see `backend/CLAUDE.md`'s "LLM_MOCK=true exact behavior" section for the full rule set).
 
 ## Fixtures and Factories
 
-**Test Data:**
-- No dedicated fixture/factory library or `factory_boy`-style test data builders exist yet
-- Ad-hoc local helper functions are used where object construction is repetitive, scoped to the file that needs them (`_make_snapshot` in `test_massive.py`)
-- Most tests build inputs inline with literal values (`PriceUpdate(ticker="AAPL", price=190.50, previous_price=190.00, timestamp=1234567890.0)`) rather than via a fixture — favors explicitness per test over shared fixture indirection
+**Backend:**
+- `tests/conftest.py` (root): `FakeMarketDataSource` class and an `event_loop_policy` fixture for pytest-asyncio.
+- `tests/services/conftest.py`: `conn` (seeded temp-file DB connection) and `cache` (empty `PriceCache`) - for testing `app/services/*` directly, no FastAPI involved.
+- `tests/api/conftest.py`: `db_path`, `price_cache`, `market_source` (a `FakeMarketDataSource` seeded with `KNOWN_PRICES`), `app` (via `create_app(...)`), `client` (`TestClient`) - for route-level tests.
+- No factory library (e.g. factory_boy) is used; test data is constructed inline as plain dicts/literals per test.
 
-**Location:**
-- Shared fixtures belong in `backend/tests/conftest.py` (root) or a subdirectory-level `conftest.py` (none currently exist below root). Currently only one fixture is defined: `event_loop_policy` (overrides pytest-asyncio's event loop policy for Windows compatibility).
+**Frontend:**
+- No dedicated fixtures directory; sample data objects are declared as module-level consts at the top of each test file (see `PositionsTable.test.tsx`'s `winner`/`loser` `Position` objects) or built via small local factory functions returning typed objects (`makeUpdate(price, direction)` in `usePriceFlash.test.ts`, `makeWatchlist(overrides)` in `WatchlistPanel.test.tsx`) that accept a `Partial<T>` overrides object for per-test customization.
+
+**E2E:**
+- `test/tests/helpers.ts`'s `DEFAULT_TICKERS` constant is the closest thing to a shared fixture - the 10 seed tickers per PLAN.md section 7. No test-data factories; specs assert against the real seeded DB state and real trade math via `apiPortfolio(page)` (reads `/api/portfolio` directly, bypassing UI rounding/formatting, so numeric assertions can be exact via `toBeCloseTo`).
 
 ## Coverage
 
-**Requirements:** No enforced minimum/threshold configured (no `--cov-fail-under` in CI or pyproject). Coverage is measured but not gated.
+**Backend:** `pytest-cov` configured (`[tool.coverage.run]`/`[tool.coverage.report]` in `backend/pyproject.toml`), `source = ["app", "db"]`, `omit = ["tests/*"]`. No enforced minimum threshold (no `fail_under` set) - coverage is measured (`uv run --extra dev pytest --cov=app`) but not gated.
 
-**Config** (`backend/pyproject.toml`):
-```toml
-[tool.coverage.run]
-source = ["app"]
-omit = ["tests/*"]
+**Frontend:** No coverage tooling configured in `frontend/package.json` (`npm test` runs `vitest run` with no `--coverage` flag, and no coverage thresholds are set in `vitest.config.ts`).
 
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:",
-    "if TYPE_CHECKING:",
-]
-```
-
-**View Coverage:**
-```bash
-uv run --extra dev pytest --cov=app --cov-report=term-missing
-```
-
-**Current state** (measured at analysis time): 91% overall on `app/market/`. Notably low: `stream.py` at 33% — the SSE generator (`_generate_events`) and route handler are not exercised by any test, since testing a FastAPI `StreamingResponse`/SSE endpoint requires an async HTTP test client (e.g. `httpx.AsyncClient` against the FastAPI app) that isn't set up yet. `massive_client.py` and `simulator.py` are at 94-98%, missing only rare edge-case branches (single-ticker Cholesky skip, exception-logging line).
+**Frontend coverage gap:** Most UI components have no test file at all (`MainChart.tsx`, `PnlChart.tsx`, `PortfolioHeatmap.tsx`, `TradeBar.tsx`, `Header.tsx`, `TickerTape.tsx`, `ConnectionDot.tsx`, `Sparkline.tsx`, `ChatMessageBubble.tsx`) and neither do `usePortfolio.ts` or `usePortfolioHistory.ts`. Only chat, watchlist, positions-table, and price-flash logic currently have direct test coverage.
 
 ## Test Types
 
-**Unit Tests:**
-- Pure logic, no I/O, no asyncio: `test_cache.py`, `test_models.py`, most of `test_simulator.py` (GBM math on `GBMSimulator` directly, synchronous)
-- Scope: one class/function's behavior in isolation, real collaborators, no mocks needed since there's no external dependency
+**Backend unit tests:** The large majority of the 192 tests. Scoped per PLAN.md section 12: market data (simulator GBM math, Massive response parsing, both conforming to `MarketDataSource`), portfolio (trade execution, P&L, edge cases), LLM (structured-output parsing, malformed-response handling, mock-mode rules), API routes (status codes, response shapes, error handling).
 
-**Integration Tests:**
-- Async tests exercising the full async lifecycle of a component with real background tasks running: `test_simulator_source.py` (`SimulatorDataSource.start/stop` with a real `asyncio.create_task` loop), `test_massive.py`'s `test_start_immediate_poll`/`test_stop_cancels_task` (real task lifecycle, mocked network layer only)
-- Labeled "Integration tests for ..." in the module docstring even though they live in the same `tests/market/` directory as unit tests — no separate `tests/unit/` vs `tests/integration/` split exists
+**Backend integration-ish tests:** `tests/api/*` tests exercise the full FastAPI stack (routing -> services -> DB) via `TestClient`, but still with a fake market source and temp DB.
 
-**E2E Tests:**
-- Not yet implemented. `planning/PLAN.md` §12 specifies Playwright E2E tests in `test/` with a `docker-compose.test.yml`, `LLM_MOCK=true` for deterministic runs, and scenarios covering fresh start, watchlist CRUD, buy/sell trades, portfolio visualization, AI chat, and SSE reconnection resilience. The `test/` directory currently exists but is empty — build this out once the API/frontend layers exist.
+**Frontend component/hook tests:** Render real components with React Testing Library against fake props/hooks/mocked globals; no snapshot testing observed - all assertions are behavior/DOM-content based (`screen.getByText`, `screen.getByRole`, `toBeInTheDocument`, `toHaveBeenCalledWith`).
+
+**E2E:** Full-stack, real browser, real (containerized) backend, real SQLite DB, `LLM_MOCK=true` for chat determinism. Covers all seven PLAN.md section 12 scenarios including SSE reconnection resilience (`07-sse-resilience.spec.ts`, which restarts the app container mid-test via the Docker socket).
 
 ## Common Patterns
 
-**Async Testing:**
+**Backend async testing (asyncio_mode = "auto", no decorator needed):**
 ```python
-@pytest.mark.asyncio
-class TestSimulatorDataSource:
-    async def test_prices_update_over_time(self):
-        cache = PriceCache()
-        source = SimulatorDataSource(price_cache=cache, update_interval=0.05)
-        await source.start(["AAPL"])
-
-        initial_version = cache.version
-        await asyncio.sleep(0.3)  # Several update cycles
-
-        assert cache.version > initial_version
-        await source.stop()
+async def test_add_ticker_starts_source_and_writes_db(self, conn, cache):
+    source = FakeMarketDataSource(cache)
+    await add_ticker_to_watchlist(conn, source, cache, "PYPL")
 ```
-(`backend/tests/market/test_simulator_source.py`) — poll a version/state counter after a real sleep interval rather than mocking time.
 
-**Error/Resilience Testing:**
+**Backend error-path testing (pytest.raises):**
 ```python
-async def test_api_error_does_not_crash(self):
-    cache = PriceCache()
-    source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=60.0)
-    source._tickers = ["AAPL"]
-    source._client = MagicMock()
-
-    with patch.object(source, "_fetch_snapshots", side_effect=Exception("network error")):
-        await source._poll_once()  # Should not raise
-
-    assert cache.get_price("AAPL") is None  # No update happened
+def test_raises_on_non_json_content(self, monkeypatch):
+    monkeypatch.setattr("app.llm.client.completion", lambda **kwargs: _FakeResponse("not json at all"))
+    with pytest.raises(LLMResponseError):
+        call_llm([{"role": "user", "content": "hi"}])
 ```
-(`backend/tests/market/test_massive.py`) — the convention for testing resilience is to force an exception via `side_effect` and assert the call completes without raising, then assert the observable side effect (or lack thereof) rather than asserting on logged output.
 
-**Immutability/Type Testing:**
+**Backend floating-point comparisons (always pytest.approx, never ==, for money/derived math):**
 ```python
-def test_immutability(self):
-    update = PriceUpdate(ticker="AAPL", price=190.50, previous_price=190.00, timestamp=1234567890.0)
-    with pytest.raises(AttributeError):
-        update.price = 200.00
+assert state["cash_balance"] == pytest.approx(10000.0 - 1500.0)
+assert pos["market_value"] == pytest.approx(1650.0)
 ```
-(`backend/tests/market/test_models.py`) — `pytest.raises` used to assert frozen-dataclass immutability.
+
+**Frontend async user interaction (userEvent + waitFor/findBy*, never fixed setTimeout):**
+```typescript
+const user = userEvent.setup();
+await user.type(screen.getByLabelText("Chat message"), "How is my portfolio doing?");
+await user.click(screen.getByRole("button", { name: "Send" }));
+expect(await screen.findByText("Thinking...")).toBeInTheDocument();
+resolveChat({ message: "You're up 4% today." });
+await waitFor(() => expect(screen.queryByText("Thinking...")).not.toBeInTheDocument());
+```
+
+**E2E polling for async server-driven UI changes (no fixed sleeps beyond a short poll interval):**
+```typescript
+export async function waitForPriceChange(page: Page, ticker: string, initial: string | null, timeoutMs = 20_000): Promise<string> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const current = await readWatchlistPrice(page, ticker);
+    if (current && current !== initial) return current;
+    await page.waitForTimeout(400);
+  }
+  throw new Error(`Price for ${ticker} did not change from ${initial} within ${timeoutMs}ms`);
+}
+```
+
+## Known Gaps
+
+- **Missing `frontend/src/lib/api.ts`:** `useWatchlist.ts` and `ChatPanel.tsx` import `{ api, ApiError }` from `@/lib/api`, but no `frontend/src/lib/` directory exists in the current tree (verified via `git ls-tree -r HEAD` and confirmed the file existed on a prior branch via `git log --all -- frontend/src/lib/api.ts`). `ChatPanel.test.tsx` still passes because it fully replaces the module with `vi.mock("@/lib/api", () => ({...}))`. `WatchlistPanel.test.tsx` also passes because `WatchlistPanel.tsx` only type-imports `useWatchlist` and receives its result as a prop, never importing `useWatchlist.ts` (and transitively `@/lib/api`) at runtime. However, any test or build step that does trigger the real module graph - a production `next build`, or a future test of `useWatchlist.ts`/`usePortfolio.ts`/`usePortfolioHistory.ts` directly - will fail until this module is recreated. Recreate `frontend/src/lib/api.ts` (a typed REST client exporting `api.getWatchlist/addWatchlistTicker/removeWatchlistTicker/chat/...` and an `ApiError extends Error` class with a `status` field) before relying on frontend build or full-suite test results.
+- **node_modules not installed** in this checkout, so `npm test` could not be run live to confirm current pass/fail status - run `npm install` in both `frontend/` and `test/` before trusting any "tests pass" claim.
+- **No coverage threshold enforcement** on either side - coverage is measured but not gated, so regressions in coverage will not fail CI/local runs automatically.
+- **Sparse frontend component coverage** - see Coverage section above; most presentational components (charts, heatmap, header, trade bar) have zero test coverage.
 
 ---
 

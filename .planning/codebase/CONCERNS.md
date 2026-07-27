@@ -2,157 +2,114 @@
 
 **Analysis Date:** 2026-07-27
 
-## Project Status Context
+## Merge Integrity (agent-teams → finally-gsd)
 
-This codebase is in an early, partial state relative to `planning/PLAN.md`. Only the market data subsystem (`backend/app/market/`) is implemented, tested, and reviewed (see `planning/MARKET_DATA_SUMMARY.md`). Everything else described in the plan — the FastAPI app itself, the database layer, portfolio/watchlist/chat API routes, LLM integration, the entire `frontend/` (Next.js) project, Docker packaging, start/stop scripts, and E2E test specs — does not yet exist in the repository. This document focuses on concrete gaps, risky patterns, and hygiene issues found in what does exist, plus the structural gaps that will block a working end-to-end app.
+The merge commit `20c7e61` ("Merge branch 'agent-teams' into finally-gsd") brought the full-stack implementation (frontend, `backend/app/api`, `backend/app/llm`, `backend/app/services`, `backend/db`, Docker/scripts) on top of the pre-existing market-data-only backend (`backend/app/market/`). This was checked specifically for duplication, orphaned modules, and stale build artifacts:
+
+- **No code duplication found.** `backend/app/market/` (simulator, Massive client, price cache, SSE stream) is imported cleanly by the new layers (`app/main.py`, `app/services/portfolio.py`, `app/services/watchlist.py`) rather than reimplemented. `backend/app/db_utils.py` (new, request-scoped `open_conn`) and `backend/db/connection.py` (pre-existing, `get_connection`) are deliberately distinct — see "Two DB entry points" below — not accidental duplicates.
+- **No orphaned modules found.** Every file under `backend/app/` and `backend/db/` is imported and covered by tests; `backend/tests/market/` (pre-existing) and `backend/tests/{api,db,llm,services}/` (new) all pass together (192/192, see below).
+- **`__pycache__` directories present on disk are not a merge artifact** — they are `.gitignore`d (`__pycache__/` at line 2 of the root `.gitignore`) and were regenerated locally by running the test suite; `git ls-files` confirms none are tracked.
+- **One stale/orphaned doc comment found:** `backend/CLAUDE.md`'s "API Layer" section says *"Static frontend serving is **not** wired yet -- see the `# TODO` in `app/main.py`"*. This is no longer true — `backend/app/main.py:132-136` already mounts `frontend/out/` via `StaticFiles`, registered after the `/api/*` routers exactly as the stale comment describes as future work. The TODO comment itself is gone from `main.py`; only the CLAUDE.md prose wasn't updated to match. Low risk (doesn't affect behavior) but will mislead a future agent reading `backend/CLAUDE.md` into thinking static serving needs to be built.
+- **`backend/market_data_demo.py`** (rich-terminal demo script, root of `backend/`) is a leftover of the market-data-only era. It is still referenced intentionally in `backend/CLAUDE.md`'s "Demo" section and still runs (`uv run market_data_demo.py`), so it is not dead code, but it has no relationship to the full-stack app (no DB, no API, no chat) and could confuse a reader looking for the "real" entry point (`app/main.py`). Consider moving it under `backend/scripts/` or `backend/dev/` to visually separate it from production code.
 
 ## Tech Debt
 
-**No FastAPI application entry point:**
-- Issue: `backend/app/market/` contains a fully working market-data module (cache, simulator, Massive client, SSE router factory), but there is no `app/main.py` (or equivalent) that instantiates a `FastAPI()` app, wires up `create_stream_router()`, mounts static frontend files, or exposes `/api/health`. Running the backend as a server is not currently possible.
-- Files: `backend/app/` (no `main.py`/`app.py` present), `backend/app/market/stream.py` (router factory exists but is never invoked anywhere)
-- Impact: Nothing in `planning/PLAN.md` section 8 (API Endpoints) beyond the SSE stream is implemented. The app cannot be started end-to-end.
-- Fix approach: Add `backend/app/main.py` that creates the FastAPI app, initializes `PriceCache`/`create_market_data_source()` on startup (lifespan handler), includes `create_stream_router(cache)`, and mounts the built frontend as static files per PLAN.md section 3.
+**Two DB connection entry points, easy to misuse:**
+- Issue: `db.get_connection()` (`backend/db/connection.py`) does schema-creation-and-seed on every call, while `app.db_utils.open_conn()` (`backend/app/db_utils.py`) is a plain connection opener with no seeding. Both exist deliberately (documented at length in both files' docstrings and in `backend/CLAUDE.md`), but a future contributor adding a new route or background task can easily reach for `db.get_connection()` out of habit (it's the one demonstrated in the module's own usage example) and silently reintroduce the bug this split was built to avoid: resurrecting a user-deleted default watchlist ticker on the very next request, because `INSERT OR IGNORE ... UNIQUE(user_id, ticker)` is a no-op only until that row is deleted.
+- Files: `backend/db/connection.py`, `backend/app/db_utils.py`, `backend/app/deps.py`, `backend/app/main.py:35-55` (`_snapshot_loop` uses `open_conn` directly, not `db_conn`).
+- Impact: A silent data-correctness bug (deleted default tickers reappearing), not a crash — easy to miss in review since both call patterns "work" in isolation.
+- Fix approach: Rename one of the two functions to make the footgun visible at the call site (e.g. `get_connection_and_seed()` vs `open_connection()`), or have `app.deps.db_conn` be the only sanctioned way to get a connection outside of startup, enforced via a lint rule / grep-based CI check that `db.get_connection` is only called from `app/main.py`'s lifespan and `tests/`.
 
-**Database layer referenced but not present in source control:**
-- Issue: `backend/db/` contains only `__pycache__/` with compiled bytecode for `connection.cpython-314.pyc`, `crud.cpython-314.pyc`, and `seed.cpython-314.pyc` — but the corresponding `.py` source files do not exist on disk, and `git ls-files backend/db` returns nothing (the directory was never committed). This strongly suggests a database module (matching PLAN.md section 7's schema: `users_profile`, `watchlist`, `positions`, `trades`, `portfolio_snapshots`, `chat_messages`) was written and run locally at some point but lost or never staged/committed.
-- Files: `backend/db/__pycache__/*.pyc` (stale artifacts only)
-- Impact: Potential lost work. No lazy-init database module currently exists to create schema or seed data, so portfolio/trade/watchlist/chat features have no persistence layer to build on.
-- Fix approach: Investigate whether the original `connection.py`/`crud.py`/`seed.py` exist elsewhere (another branch, stash, or local backup) before rewriting from scratch. Delete the orphaned `__pycache__` directory once resolved to avoid confusion. Ensure new files are `git add`ed as soon as they are created.
+**Unbounded growth of append-only tables:**
+- Issue: `trades`, `portfolio_snapshots`, and `chat_messages` are never pruned. `portfolio_snapshots` gets a new row every 30 seconds (`backend/app/main.py:32,42-54`, `SNAPSHOT_INTERVAL_SECONDS = 30.0`) plus one per trade (`backend/app/services/portfolio.py:173-174`), forever, for as long as the container runs.
+- Files: `backend/db/schema.sql`, `backend/app/main.py`, `backend/app/services/portfolio.py`.
+- Impact: For a course/demo project with a short-lived container this is harmless. For a long-running deployment, `db/finally.db` grows without bound (~2,880 snapshot rows/day) and `GET /api/portfolio/history` (`backend/app/api/portfolio.py`) has no default `limit`, so the unpaginated case returns the entire history and the frontend chart re-renders on an ever-growing array.
+- Fix approach: Add a retention policy (e.g. downsample snapshots older than N days) or a default `limit` on `get_portfolio_snapshots`/`GET /api/portfolio/history` if this ever runs as a long-lived service.
 
-**Frontend project does not exist:**
-- Issue: `frontend/` is a completely empty directory (no `package.json`, no source files). PLAN.md section 10 and the README describe a full Next.js/TypeScript/Tailwind static-export app with watchlist, charts, heatmap, chat panel, etc.
-- Files: `frontend/` (empty)
-- Impact: There is no UI. The single-container deployment model (PLAN.md section 3, 11) cannot be built since there is no static export to bundle into the Docker image.
-- Fix approach: Scaffold the Next.js project per PLAN.md section 10 with `output: 'export'` configured from the start to avoid later rework.
-
-**No Docker packaging or start/stop scripts:**
-- Issue: PLAN.md section 11 specifies a multi-stage `Dockerfile`, `docker-compose.yml`, and `scripts/start_mac.sh` / `stop_mac.sh` / `start_windows.ps1` / `stop_windows.ps1`. None of these exist in the repo (`Dockerfile`, `docker-compose.yml` absent; `scripts/` directory absent).
-- Files: repo root (missing `Dockerfile`), missing `scripts/`
-- Impact: The "single Docker command" quick-start promised in `README.md` is not runnable today.
-- Fix approach: Add the multi-stage Dockerfile and platform scripts once backend/frontend are functional enough to build.
-
-**Missing `.env.example`:**
-- Issue: `README.md`'s Quick Start instructs `cp .env.example .env`, and PLAN.md's directory structure lists `.env.example` as a committed file, but no such file exists in the repo root.
-- Files: repo root (missing `.env.example`)
-- Impact: New contributors following the README's own instructions will hit a "file not found" immediately.
-- Fix approach: Add `.env.example` with `OPENROUTER_API_KEY=`, `MASSIVE_API_KEY=`, `LLM_MOCK=false` placeholders, matching PLAN.md section 5.
-
-**E2E test infrastructure incomplete:**
-- Issue: `test/` contains an installed `node_modules/@playwright` toolchain and a stray `test/test-results/.last-run.json`, but no actual spec files, `playwright.config.ts`, or `docker-compose.test.yml` as described in PLAN.md section 12.
-- Files: `test/` (only `node_modules/` and `test-results/` present)
-- Impact: No E2E coverage exists yet; the directory looks initialized but has no tests to run.
-- Fix approach: Add `playwright.config.ts`, spec files under `test/`, and `docker-compose.test.yml` once the app is deployable.
+**No watchlist size limit:**
+- Issue: `POST /api/watchlist` (`backend/app/api/watchlist.py`) and the LLM's `watchlist_changes` (`backend/app/api/chat.py:150-151`) can add arbitrarily many tickers — there is no cap enforced in `app/services/watchlist.py` or `app/schemas.py`.
+- Files: `backend/app/api/watchlist.py`, `backend/app/services/watchlist.py`, `backend/app/schemas.py`.
+- Impact: A large watchlist increases per-tick work in the SSE broadcast (`backend/app/market/stream.py`) and in the simulator's per-ticker GBM update (`backend/app/market/simulator.py`), and enlarges every `/api/stream/prices` SSE payload (all tickers are pushed each tick). Not a problem at the demo scale (10-30 tickers) but has no guardrail if the LLM or a script adds hundreds.
+- Fix approach: Add a `MAX_WATCHLIST_SIZE` constant enforced in `add_ticker_to_watchlist`, surfaced as a normal `ValueError`/400 the same way ticker normalization errors are today.
 
 ## Known Bugs
 
-**Unguarded Cholesky decomposition in the market simulator:**
-- Symptoms: `GBMSimulator._rebuild_cholesky()` calls `np.linalg.cholesky(corr)` with no `try/except`. `numpy.linalg.LinAlgError` is raised if the correlation matrix is ever not positive-definite.
-- Files: `backend/app/market/simulator.py:154-172`
-- Trigger: Current hardcoded correlation values (0.6 tech, 0.5 finance, 0.3 cross/TSLA) keep the matrix well-conditioned for the known ticker set, but there is no validation preventing a future change to `seed_prices.py` (e.g., adding a correlation value close to 1.0, or introducing duplicate/degenerate tickers) from producing a matrix that fails decomposition. `add_ticker()`/`remove_ticker()` calls this on every watchlist change, so a bad ticker/correlation combination would crash the background simulator loop.
-- Workaround: `SimulatorDataSource._run_loop()` wraps `self._sim.step()` in a broad `try/except Exception` (`backend/app/market/simulator.py:263-269`), so a step failure is logged and the loop survives — but `add_ticker()`/`remove_ticker()` (called directly from `SimulatorDataSource.add_ticker`/`remove_ticker`, `backend/app/market/simulator.py:242-255`) are NOT wrapped, so a Cholesky failure there would propagate up through the (currently nonexistent) watchlist API route unhandled.
+**None currently reproducible.** The one previously-known bug on this branch — a price-history array mutation crash in `PriceStreamContext` ("array becomes non-extensible after ~264 pushes") — is already fixed at `frontend/src/context/PriceStreamContext.tsx:70-78` (commit `2ee0e62`, "Fix price-history array mutation crash in PriceStreamContext"), which now rebuilds a fresh array each tick instead of mutating in place. Left as a documented fragile pattern below since the underlying constraint (don't mutate arrays handed to Recharts) is easy to reintroduce.
 
 ## Security Considerations
 
-**LLM auto-executes trades with no confirmation (by design, but no server-side abuse limits):**
-- Risk: PLAN.md section 9 deliberately allows the LLM to execute trades and watchlist changes without user confirmation. Once implemented, there is currently no described rate limiting, sanity bound (e.g., max trade size, max trades per message), or replay protection on this path.
-- Files: N/A yet — chat/trade execution endpoint not implemented
-- Current mitigation: None (feature not built)
-- Recommendations: When implementing `/api/chat`, validate LLM-proposed trades against the same bounds as manual trades (sufficient cash/shares — already planned) and consider capping the number of trades auto-executed per single chat turn to limit blast radius from a malformed/adversarial LLM response.
+**No authentication on any endpoint:**
+- Risk: Every `/api/*` route (portfolio, trade execution, watchlist, chat) is unauthenticated and operates on the hardcoded `user_id="default"`. Anyone who can reach port 8000 can trade, chat (incurring LLM API cost against the owner's `OPENROUTER_API_KEY`), and change the watchlist.
+- Files: `backend/app/api/portfolio.py`, `backend/app/api/watchlist.py`, `backend/app/api/chat.py`, `backend/db/crud.py` (`DEFAULT_USER_ID` threaded through everywhere).
+- Current mitigation: None — this is an explicit, documented design choice for a single-user local/demo app (PLAN.md section 2: "No login, no signup"). Acceptable for the stated scope (localhost course project), not acceptable if deployed publicly as-is.
+- Recommendations: If deployed beyond localhost/trusted network, add at minimum a shared-secret header or reverse-proxy auth in front of the container before exposing it; do not add multi-user auth to the app itself without also revisiting the single-connection-per-request DB model.
 
-**Massive/Polygon API key handling:**
-- Risk: `create_market_data_source()` reads `MASSIVE_API_KEY` directly from `os.environ` and passes it into `MassiveDataSource`, which is fine, but there is no `.env` key existence check documented anywhere in code (only in PLAN.md). Since `.env.example` doesn't exist yet (see Tech Debt above), there's no canonical, safe reference for what variables are expected — increasing the chance a real key gets pasted into a tracked file by accident during setup.
-- Files: `backend/app/market/factory.py:24`, root `.env` (present locally, correctly gitignored via `.env` pattern in `.gitignore`)
-- Current mitigation: `.gitignore` correctly excludes `.env`; local `.env` is not tracked by git (verified).
-- Recommendations: Add `.env.example` (see Tech Debt) so real secrets never need to be typed into an ad hoc file that risks being staged accidentally.
+**LLM auto-executes trades and watchlist changes with no confirmation and no per-request rate limit:**
+- Risk: `POST /api/chat` (`backend/app/api/chat.py:95-163`) executes every trade/watchlist action the model returns, unconditionally. This is explicitly by design (PLAN.md section 9, "zero stakes, fake money"), and validation (`TradeError` for insufficient cash/shares) still applies — but there is no rate limit on `/api/chat`, so a scripted flood of requests could run up real OpenRouter/Cerebras API costs quickly since `OPENROUTER_API_KEY` is a single shared server-side credential.
+- Files: `backend/app/api/chat.py`, `backend/app/llm/client.py`.
+- Current mitigation: None.
+- Recommendations: Add basic rate limiting on `/api/chat` if this is ever exposed outside localhost.
+
+**Secrets handling looks correct:**
+- `.env` is git-ignored (`.gitignore`, `.dockerignore`) with `.env.example` committed and free of real values. `backend/app/llm/client.py` never logs the API key; `OPENROUTER_API_KEY` is read implicitly by LiteLLM from the process environment, never passed through application logs. `LLMResponseError.raw` (raw model output, not secrets) is logged at `warning` level on malformed responses (`backend/app/llm/client.py:73`) — fine, since it's model output, not user PII or credentials.
 
 ## Performance Bottlenecks
 
-**SSE stream uses polling instead of push/notify:**
-- Problem: `_generate_events()` polls `price_cache.version` every `interval` (default 0.5s) and calls `await request.is_disconnected()` on every iteration for every connected client.
-- Files: `backend/app/market/stream.py:51-88`
-- Cause: No pub/sub or condition-variable notification from `PriceCache.update()` to waiting SSE generators — each connected client independently polls the shared cache and disconnect-checks the request every tick.
-- Improvement path: Acceptable for the single-user model described in PLAN.md, but if multi-user support is ever added (schema already has `user_id` columns anticipating this per PLAN.md section 7), the per-client polling loop will scale linearly with connected clients and add per-request overhead from repeated `is_disconnected()` calls. Consider an `asyncio.Condition`/queue-based fan-out from `PriceCache` if concurrent client counts grow.
+**Frontend price-history rebuild is O(n) per ticker per SSE tick:**
+- Problem: `PriceStreamContext.tsx:75-78` rebuilds a new array (`[...prevPoints.slice(1), point]` or `[...prevPoints, point]`) for every ticker on every ~500ms SSE tick, capped at `MAX_HISTORY_POINTS = 480`.
+- Files: `frontend/src/context/PriceStreamContext.tsx`.
+- Cause: Necessary trade-off to avoid the Recharts non-extensible-array crash (see "Known Bugs" above) — copy-on-write was the fix, but it means up to `480 * watchlist_size` element copies every 500ms once history is full.
+- Improvement path: Fine at the documented ~10-30 ticker scale (PLAN.md default watchlist is 10). If the watchlist size limit above is not added and someone grows the watchlist significantly, this is the first place to look for main-thread jank.
 
-**GBM simulator Cholesky rebuild is O(n²) on every watchlist add/remove:**
-- Problem: `_rebuild_cholesky()` reconstructs and decomposes the full n×n correlation matrix on every single `add_ticker`/`remove_ticker` call.
-- Files: `backend/app/market/simulator.py:154-172`, called from `add_ticker` (`:120-125`) and `remove_ticker` (`:127-134`)
-- Cause: No batching — the code comment in `_add_ticker_internal` acknowledges this ("Add a ticker without rebuilding Cholesky (for batch initialization)") but only the constructor uses batched init; runtime add/remove calls rebuild every time.
-- Improvement path: Fine at the documented n < 50 scale mentioned in the docstring; would need batching or incremental matrix updates if the watchlist size grows substantially beyond that.
+**Massive API polling interval is a fixed constant, not tier-aware:**
+- Problem: PLAN.md section 6 specifies different poll intervals depending on Massive API pricing tier (15s free tier vs 2-15s paid). Confirm the actual interval used in `backend/app/market/massive_client.py` is configurable rather than hardcoded to the free-tier-safe value, before assuming faster polling is available on a paid key.
+- Files: `backend/app/market/massive_client.py`.
+- Impact: Low — simulator is the default path and what's exercised by tests; this only matters if `MASSIVE_API_KEY` is set.
 
 ## Fragile Areas
 
-**`backend/app/market/stream.py` has the weakest test coverage in the codebase (33%):**
-- Files: `backend/app/market/stream.py` (measured via `uv run --extra dev pytest --cov=app`, 33% coverage vs. 91% overall, 98-100% for other market modules)
-- Why fragile: The actual `_generate_events()` async generator — the piece with real concurrency/timing behavior (version-diffing, disconnect detection, retry directive, `asyncio.CancelledError` handling) — has no dedicated test file (no `test_stream.py` exists under `backend/tests/market/`). All other market modules (`cache.py`, `models.py`, `factory.py`, `simulator.py`) are 98-100% covered.
-- Safe modification: Any change to the SSE loop's disconnect/version-check/sleep logic should be paired with a `TestClient`-based streaming test (FastAPI supports this via `httpx.AsyncClient` with `stream=True`) before merging, since regressions here would silently break the core "live prices" feature with no test signal.
-- Test coverage: 33% — lowest in the codebase; the only module below 90%.
+**Chart data arrays must never be mutated in place:**
+- Files: `frontend/src/context/PriceStreamContext.tsx`, `frontend/src/components/chart/MainChart.tsx`, `frontend/src/components/watchlist/Sparkline.tsx`.
+- Why fragile: Recharts holds a reference to the `data` array passed via props; `Array.prototype.push`/`splice` in place on that same reference previously crashed after ~264 mutations (array goes non-extensible). The current fix (copy-on-write in `PriceStreamContext`) is correct but easy to accidentally reintroduce if a future change (e.g. adding a new consumer of `getHistory()`) mutates the returned array instead of treating it as read-only.
+- Safe modification: Treat every array returned from `usePriceStream().getHistory(ticker)` as immutable; always derive new arrays rather than mutating.
+- Test coverage: No frontend test currently exercises >264 ticks to catch a regression of this specific bug; `usePriceFlash.test.ts` covers flash-animation timing but not sustained history accumulation.
 
-**`massive_client.py` is untested against the real Massive/Polygon SDK:**
-- Files: `backend/app/market/massive_client.py`, `backend/tests/market/test_massive.py`
-- Why fragile: 94% line coverage, but per `planning/MARKET_DATA_SUMMARY.md`'s own note, this is "expected — API methods mocked." The tests mock `RESTClient`, `SnapshotMarketType.STOCKS`, and the shape of `snap.last_trade.price`/`.timestamp` — none of this has been exercised against a live or recorded real API response. If the `massive` package's response schema differs from what's assumed (e.g., field renamed, timestamp units change), this will only surface at runtime with `MASSIVE_API_KEY` set, which is an untested/unexercised production code path.
-- Safe modification: Any change to response parsing (`_poll_once`, `backend/app/market/massive_client.py:89-121`) should ideally be validated against a real or recorded API fixture, not just further mocking.
-- Test coverage: 94% lines, but 0% real-integration coverage (all mocked).
+**Two-path DB connection convention (see Tech Debt above) is easy to violate silently:**
+- Files: `backend/db/connection.py`, `backend/app/db_utils.py`.
+- Why fragile: Both `get_connection()` and `open_conn()` "work" (return a valid, usable `sqlite3.Connection`) in any test or manual check that doesn't specifically delete a default watchlist ticker first — so a regression here would not be caught by casual testing, only by the specific `tests/db/test_connection.py` / `tests/api/` scenarios that exercise delete-then-reconnect.
+- Safe modification: Any new module that needs a DB connection outside of `app/main.py`'s lifespan should go through `app.deps.db_conn` (routes) or `app.db_utils.open_conn` (background tasks) — never `db.get_connection` post-startup.
+- Test coverage: Present and adequate (`backend/tests/db/test_connection.py`), but only because the original bug was deliberately documented and tested for — the safety net depends on that convention being read and followed, not on a structural guard (e.g. a lint rule) preventing misuse.
 
 ## Scaling Limits
 
-**In-memory `PriceCache` has no persistence or multi-process support:**
-- Current capacity: Single-process, in-memory `dict` protected by a `threading.Lock` (`backend/app/market/cache.py:18-20`).
-- Limit: This is appropriate for the single-container, single-user deployment PLAN.md describes, but it means price history is lost on every restart, and the design cannot scale beyond one process/worker (e.g., running multiple Uvicorn workers would each have an independent, inconsistent cache).
-- Scaling path: PLAN.md section 6 explicitly notes the cache "supports future multi-user scenarios without changes to the data layer" for a single process — but multi-process/multi-instance deployment would require moving the cache to a shared store (Redis, etc.). Not a near-term concern given the project's single-container design goal.
+**Single SQLite file, one connection per request:**
+- Current capacity: Fine for the single-user, localhost design (PLAN.md section 3's stated rationale for SQLite over Postgres). Each request opens and closes its own connection (`app.deps.db_conn`); SQLite's file-level locking serializes concurrent writers.
+- Limit: This does not scale to true multi-user concurrent write load (e.g. many simultaneous trades) without contention/locking errors — but per PLAN.md this is explicitly out of scope ("no auth = no multi-user").
+- Scaling path: The schema's `user_id` column (defaulted to `"default"` everywhere) is explicitly forward-compatible with multi-user, but the connection-per-request-against-one-file model and the hardcoded hardcoded-to-"default" call sites throughout `backend/app/services/*` and `backend/app/api/*` would all need to thread a real `user_id` before that becomes usable, and SQLite itself would likely need to be swapped for a server-based DB under real concurrent multi-user write load.
 
-## Dependencies at Risk
+## Repository Hygiene
 
-**`massive` package (Polygon.io client) is a core, non-optional dependency:**
-- Risk: `backend/pyproject.toml` lists `massive>=1.0.0` as a required (non-dev) dependency, meaning it must install successfully even for users who only want the free GBM simulator and never set `MASSIVE_API_KEY`. `planning/MARKET_DATA_SUMMARY.md` confirms this was a deliberate fix ("Lazy imports removed — `massive` is a core dependency; imports moved to top level").
-- Impact: If the `massive` package has install issues (platform-specific wheels, version conflicts) or is deprecated/renamed upstream, it will block `uv sync` for all users, even simulator-only ones.
-- Migration plan: Not urgent given current pinning (`>=1.0.0`) and passing tests, but worth revisiting if `massive` becomes unmaintained — could move back to an optional extras group (`[project.optional-dependencies]`) with a runtime import-error message when `MASSIVE_API_KEY` is set but the package is missing.
+**`test/node_modules/` is committed to git (18 MB, 64 files):**
+- Issue: `git ls-files test/node_modules | wc -l` returns 64 tracked files (Playwright test-runner package under `test/node_modules/`), despite `test/.gitignore` listing `node_modules/`. These were added in commit `a912b51` ("Start of GSD process"), before `test/.gitignore` existed or was in effect, and have not been removed since — including across the `agent-teams` merge.
+- Files: `test/node_modules/**` (tracked; e.g. `test/node_modules/@playwright/test/*`, `test/node_modules/playwright-core/*`).
+- Impact: Repository bloat (18 MB of dependency code checked into version control) and drift risk — a `npm install` in `test/` will update `test/package-lock.json` but not necessarily match what's already committed under `test/node_modules/`, and anyone cloning the repo gets stale vendored binaries instead of installing fresh.
+- Fix approach: `git rm -r --cached test/node_modules` and commit; `test/.gitignore` already correctly excludes it going forward, so no further gitignore change is needed.
 
-**Deprecated asyncio API in test fixtures:**
-- Risk: `backend/tests/conftest.py:11` uses `asyncio.DefaultEventLoopPolicy()`, which emits a `DeprecationWarning` under Python 3.14 ("slated for removal in Python 3.16"). The project's `pyproject.toml` pins `requires-python = ">=3.12"` with no upper bound, and the environment observed running tests is Python 3.14.6.
-- Impact: Currently just a warning (visible in every `pytest` run — 73 warnings total, one per test, all from this fixture), but will become a hard failure if the project or its CI ever moves to Python 3.16+.
-- Migration plan: Remove the custom `event_loop_policy` fixture or replace it with the `pytest-asyncio` default unless there's a specific reason it's needed (none found in current tests).
-
-## Missing Critical Features
-
-**Portfolio, watchlist, chat, and health API endpoints (PLAN.md section 8):**
-- Problem: Only `GET /api/stream/prices` exists (via `create_stream_router`). `/api/portfolio`, `/api/portfolio/trade`, `/api/portfolio/history`, `/api/watchlist` (GET/POST/DELETE), `/api/chat`, and `/api/health` are all unimplemented.
-- Blocks: The entire trading/chat/watchlist user experience described in PLAN.md sections 2 and 8; also blocks Docker health checks that would typically hit `/api/health`.
-
-**LLM integration (PLAN.md section 9):**
-- Problem: No LiteLLM/OpenRouter/Cerebras integration code exists anywhere in `backend/`. `.claude/skills/cerebras/` (referenced in PLAN.md as the guidance skill to use) exists as tooling but no application code consumes it yet.
-- Blocks: AI chat assistant, auto-trade-execution, watchlist management via natural language — the project's headline "AI copilot" feature.
+**`.planning/codebase/` has partially-applied changes from a prior mapping run:**
+- Issue: At the time of this analysis, `git status` shows `ARCHITECTURE.md`, `CONCERNS.md` (this file, being freshly regenerated), `CONVENTIONS.md`, `STRUCTURE.md`, and `TESTING.md` as deleted-but-uncommitted, while `INTEGRATIONS.md` and `STACK.md` show as modified-but-uncommitted. This reflects an in-progress codebase mapping refresh, not a merge artifact — flagged here only so it isn't mistaken for stray repo drift by the next reader of `git status`.
+- Files: `.planning/codebase/*.md`.
+- Impact: None on application behavior; purely a documentation-generation-in-progress state.
 
 ## Test Coverage Gaps
 
-**No tests for the FastAPI app wiring, database layer, portfolio logic, or chat logic:**
-- What's not tested: Because these layers don't exist yet, there is zero test coverage for anything beyond the market data subsystem. `backend/tests/` contains only `tests/market/`.
-- Files: `backend/tests/` (no `tests/api/`, `tests/db/`, `tests/portfolio/`, or `tests/chat/` directories)
-- Risk: N/A until these modules are built — flagged here as the primary test-coverage gap to plan for pytest fixtures around (e.g., a temp-SQLite fixture for db tests, an `LLM_MOCK=true` fixture for chat tests, per PLAN.md section 12).
-- Priority: High (blocking for any future phase that adds these modules — should be built test-first per the existing market module's pattern, which achieved 91% coverage).
+**Most frontend components have no tests:**
+- What's not tested: `MainChart.tsx`, `ChatMessageBubble.tsx`, `ChatPanel.tsx` (has a test file but coverage is partial — see below), `ConnectionDot.tsx`, `Header.tsx`, `PnlChart.tsx`, `PortfolioHeatmap.tsx`, `PositionsTable.tsx` (has a test file), `TickerTape.tsx`, `TradeBar.tsx`, `Sparkline.tsx`, `WatchlistPanel.tsx`/`WatchlistRow.tsx` (have test files), `PriceStreamContext.tsx`, `usePortfolio.ts`, `usePortfolioHistory.ts`, `useWatchlist.ts`.
+- Files: `frontend/src/components/**/*.tsx` (13 of 18 component files have no `.test.tsx` sibling); `frontend/src/hooks/usePortfolio.ts`, `usePortfolioHistory.ts`, `useWatchlist.ts` (only `usePriceFlash.ts` has a test).
+- Risk: `TradeBar.tsx` (buy/sell input validation) and `PortfolioHeatmap.tsx`/`PnlChart.tsx` (P&L-color-coding logic) are the highest-value gaps — a regression in trade input validation or in green/red P&L coloring would only be caught by the (comprehensive) E2E suite in `test/tests/`, not by a fast unit test.
+- Priority: Medium — the E2E suite (`test/tests/01-fresh-start.spec.ts` through `07-sse-resilience.spec.ts`) covers the corresponding user-facing behavior end-to-end, so this is a speed/isolation gap for development, not an unguarded behavior gap for the shipped product.
 
-**SSE endpoint (`stream.py`) coverage gap — see Fragile Areas above.**
-- Priority: Medium — the endpoint works (manually verified via `market_data_demo.py`), but automated regression protection is missing.
-
-## Repository Hygiene Issues
-
-**SQLite database binary committed to git:**
-- Issue: `db/finally.db` (an 81,920-byte SQLite file) is tracked in git, added in the same commit that introduced the GSD tooling (`git log --all -- db/finally.db` shows a single commit, `a912b51 "Start of GSD process"`). PLAN.md's directory structure explicitly documents the opposite contract: `db/.gitkeep` should be committed ("directory exists in repo") while `finally.db` should be gitignored ("`.gitignore`" comment: "`finally.db` is gitignored"). `.gitignore` currently only excludes `db.sqlite3` (a Django-style default pattern), not `finally.db`.
-- Files: `db/finally.db` (tracked), `.gitignore` (missing a `db/finally.db` or `*.db` exclusion), `db/.gitkeep` (does not exist)
-- Impact: A local, potentially stale/dev-only SQLite database is now part of git history. Future clones will start with pre-existing (possibly inconsistent or empty-schema) data instead of the clean, lazily-seeded database PLAN.md section 7 describes. Repo size grows with every future local test run if someone commits an updated `db/finally.db` again.
-- Fix approach: `git rm --cached db/finally.db`, add `db/finally.db` (or a broader `*.db` under `db/`) to `.gitignore`, add `db/.gitkeep` so the empty directory still exists in fresh clones.
-
-**`test/node_modules/` committed to git:**
-- Issue: 64 files under `test/node_modules/` (Playwright and its dependencies — binaries, `.js`/`.d.ts`/`.mjs` files, license files) are tracked in git. There is no `test/.gitignore`, and the root `.gitignore` does not cover `test/node_modules` (it has no generic `node_modules/` rule at all).
-- Files: `test/node_modules/**` (tracked), `.gitignore` (no `node_modules/` entry anywhere)
-- Impact: Repo bloat from a reinstallable dependency tree; every `npm install` in `test/` risks re-triggering large diffs if files change between installs (e.g., after a Playwright version bump).
-- Fix approach: `git rm -r --cached test/node_modules`, add `node_modules/` to `.gitignore` (root-level, so it also covers the future `frontend/node_modules`).
-
-**Stray Playwright run artifact tracked:**
-- Issue: `test/test-results/.last-run.json` is tracked in git — a generated-at-runtime file from a Playwright test run, not source.
-- Files: `test/test-results/.last-run.json`
-- Impact: Minor, but it's evidence the `node_modules` issue above stems from committing a working directory wholesale rather than deliberate `git add`.
-- Fix approach: `git rm --cached test/test-results/.last-run.json`, add `test/test-results/` to `.gitignore`.
+**Backend test suite is comprehensive and currently green:**
+- 192/192 tests pass (`uv run --extra dev pytest -q`, backend/tests/{api,db,llm,market,services}/). No coverage gap identified in the backend layer; `app/llm/client.py`'s real (un-mocked) network path is explicitly excluded from the automated suite by design (see `backend/CLAUDE.md`'s "LLM / Chat API" section) and was hand-verified once instead — acceptable given the cost/nondeterminism of testing a real LLM call, but means a provider-side response-shape change (e.g. OpenRouter/Cerebras altering how `gpt-oss-120b` returns structured output) would not be caught by CI until the mocked/monkeypatched assumptions in `tests/llm/test_client.py` are updated to match.
 
 ---
 

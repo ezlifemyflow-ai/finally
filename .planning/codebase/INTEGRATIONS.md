@@ -2,91 +2,92 @@
 
 **Analysis Date:** 2026-07-27
 
-## Implementation Status Note
-
-Only the market-data integration (Massive/Polygon.io) is implemented in this checkout, in `backend/app/market/massive_client.py`. The LLM integration (OpenRouter/Cerebras via LiteLLM) and database layer are specified in `planning/PLAN.md` but have no corresponding source files in `backend/app/llm/` or `backend/db/` on this branch (those directories contain only stale compiled `.pyc` artifacts, no `.py` sources). Sections below are marked **[Implemented]** or **[Planned — not yet built]** accordingly.
-
 ## APIs & External Services
 
-**Market Data — [Implemented]:**
-- Massive (Polygon.io) REST API — `backend/app/market/massive_client.py`
-  - SDK/Client: `massive` PyPI package (resolved version `2.2.0`), class `massive.RESTClient`
-  - Auth: `MASSIVE_API_KEY` environment variable (optional — absence triggers fallback to built-in simulator)
-  - Endpoint used: `GET /v2/snapshot/locale/us/markets/stocks/tickers` via `RESTClient.get_snapshot_all(market_type=SnapshotMarketType.STOCKS, tickers=[...])`
-  - Polling model: REST polling on a timer (default `poll_interval=15.0` seconds), not streaming/websocket
-  - Selection logic: `backend/app/market/factory.py` — `create_market_data_source()` reads `MASSIVE_API_KEY`; if set and non-empty, returns `MassiveDataSource`, else returns `SimulatorDataSource` (no external calls, in-process GBM simulation in `backend/app/market/simulator.py`)
-  - Error handling: broad `except Exception` around each poll cycle in `_poll_once()` (`backend/app/market/massive_client.py:118`), logs and retries next interval rather than crashing; common failure modes noted in comments: 401 (bad key), 429 (rate limit), network errors
-  - Sync-to-async bridge: `massive.RESTClient` is synchronous; calls are wrapped in `asyncio.to_thread()` to avoid blocking the event loop
+**AI / LLM:**
+- OpenRouter (routing to Cerebras inference) — used for the AI trading-assistant chat
+  - SDK/Client: `litellm` (`backend/app/llm/client.py`, function `call_llm()`)
+  - Model: `openrouter/openai/gpt-oss-120b`
+  - Provider pinning: `extra_body={"provider": {"order": ["cerebras"]}}` forces Cerebras as the inference backend for speed
+  - Structured output: `response_format=ChatLLMResponse` (Pydantic model, `backend/app/llm/schemas.py`) — LiteLLM enforces the model returns JSON matching this schema
+  - Auth: `OPENROUTER_API_KEY` environment variable (read implicitly by `litellm`/OpenRouter integration; not read directly in `client.py`)
+  - Failure handling: any network/provider error or schema-validation failure raises `LLMResponseError` (`backend/app/llm/client.py`), caught in `backend/app/api/chat.py` and converted to a canned fallback message — the endpoint never 500s
+  - Mock mode: `LLM_MOCK=true` bypasses this integration entirely via `backend/app/llm/mock.py::build_mock_response()` (deterministic, rule-based ticker/action detection, no network call) — used for CI/E2E and local dev without a key
 
-**LLM Chat Assistant — [Planned — not yet built]:**
-- Per `planning/PLAN.md` §9: LiteLLM → OpenRouter, targeting model `openrouter/openai/gpt-oss-120b` with Cerebras as inference provider, using structured outputs
-- No `backend/app/llm/*.py` source exists in this checkout; only stale compiled artifacts (`client.cpython-314.pyc`, `mock.cpython-314.pyc`, `prompts.cpython-314.pyc`, `schemas.cpython-314.pyc`) in `backend/app/llm/__pycache__/`
-- Auth (planned): `OPENROUTER_API_KEY` environment variable — present in project-root `.env` (existence confirmed, value not inspected)
-- `LLM_MOCK=true` env var planned to enable deterministic mock responses for testing (no mock implementation currently present)
+**Market Data:**
+- Massive (Polygon.io) REST API — optional real-time(ish) stock market data, alternative to the built-in simulator
+  - SDK/Client: `massive` Python package (`RESTClient`, `massive.rest.models.SnapshotMarketType`), used in `backend/app/market/massive_client.py`
+  - Endpoint semantics: polls `GET /v2/snapshot/locale/us/markets/stocks/tickers` (via `RESTClient.get_snapshot_all(market_type=SnapshotMarketType.STOCKS, tickers=...)`), a single batched snapshot call per poll cycle rather than one call per ticker
+  - Auth: `MASSIVE_API_KEY` environment variable
+  - Poll interval: 15 seconds (default, tuned for the free tier's 5 req/min limit); the synchronous SDK call is offloaded to a thread via `asyncio.to_thread` to avoid blocking the event loop
+  - Selection logic: `backend/app/market/factory.py::create_market_data_source()` — if `MASSIVE_API_KEY` is set and non-empty, `MassiveDataSource` is used; otherwise the in-process `SimulatorDataSource` (GBM-based, no external calls) is used. Both implement the shared `MarketDataSource` abstract interface (`backend/app/market/interface.py`)
+  - No integration in this codebase is "on" by default — the simulator is the default data source
 
 ## Data Storage
 
-**Databases — [Planned — not yet built]:**
-- SQLite, single file `db/finally.db`, per `planning/PLAN.md` §7
-- Lazy initialization design: backend creates schema/seeds data on first request if the file is missing/empty
-- Planned tables: `users_profile`, `watchlist`, `positions`, `trades`, `portfolio_snapshots`, `chat_messages`
-- No `backend/db/*.py` source exists in this checkout; only stale compiled artifacts (`connection.cpython-314.pyc`, `crud.cpython-314.pyc`, `seed.cpython-314.pyc`) in `backend/db/__pycache__/`
-- Top-level `db/` directory exists as the intended Docker volume mount target (per `planning/PLAN.md` §4/§11) but contains no active database file inspected in this analysis
-
-**In-Memory Cache — [Implemented]:**
-- `PriceCache` (`backend/app/market/cache.py`) — thread-safe, in-process store of latest/previous price + timestamp per ticker, with a monotonic `version` counter used by the SSE stream to detect changes
-- Not persisted; rebuilt on process start via `MarketDataSource.start(tickers)`
+**Databases:**
+- SQLite — the only database in the system
+  - File: `db/finally.db` at the repo root, resolved via `backend/db/connection.py::DEFAULT_DB_PATH` (walks up from `backend/db/connection.py` to the repo root, so path resolution is independent of process cwd)
+  - Client: Python stdlib `sqlite3` (no ORM) — connections configured with `row_factory = sqlite3.Row`, `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL` (file-backed only), `PRAGMA busy_timeout = 5000`
+  - Schema: `backend/db/schema.sql` (idempotent `CREATE TABLE IF NOT EXISTS` statements) — tables: `users_profile`, `watchlist`, `positions`, `trades`, `portfolio_snapshots`, `chat_messages`
+  - Lazy initialization + seeding: `backend/db/connection.py::get_connection()` creates schema and seeds default data (`backend/db/seed.py`) on every call if missing; `init_db()` is called once at FastAPI startup (`backend/app/main.py` lifespan) as an explicit fail-fast step
+  - Connection-per-request pattern: route handlers use `app/deps.py::db_conn()` → `app/db_utils.py::open_conn()` (plain `sqlite3.connect()`, no seeding) rather than `get_connection()`, to avoid re-seeding deleted default watchlist tickers (documented gotcha in `backend/CLAUDE.md`)
+  - No connection pooling library; SQLite accessed directly per request/background task
 
 **File Storage:**
-- Local filesystem only (SQLite file); no object storage integration detected
+- Local filesystem only — the SQLite file itself (Docker named volume `finally-data` → `/app/db`); no object storage (S3, etc.) integration present
 
 **Caching:**
-- No external cache service (e.g., Redis) detected; only the in-process `PriceCache`
+- In-process only — `backend/app/market/cache.py::PriceCache`, a thread-safe in-memory dict of latest prices per ticker with a monotonic `version` counter for SSE change detection. Not a distributed cache (no Redis/Memcached); state is lost on process restart and is not shared across multiple instances (single-container, single-user design)
 
 ## Authentication & Identity
 
 **Auth Provider:**
-- None. Per `planning/PLAN.md` §1/§7, this is explicitly a single-user, no-login application. All planned database tables carry a hardcoded `user_id` defaulting to `"default"` for future multi-user extensibility, but no auth mechanism is implemented or planned for the current scope.
+- None — the application has no login/signup flow (per `planning/PLAN.md` §2, "No login, no signup")
+- All data is scoped by a hardcoded `user_id="default"` column on every table, forward-compatible with future multi-user support but not currently enforced or exposed via any auth mechanism
+- No session cookies, JWTs, or API keys are used to authenticate end users of the app itself
 
 ## Monitoring & Observability
 
 **Error Tracking:**
-- None detected (no Sentry/Bugsnag/etc.)
+- None — no Sentry/error-tracking SDK integration found in either `backend/pyproject.toml` or `frontend/package.json`
 
 **Logs:**
-- Standard library `logging` module used throughout `backend/app/market/` (e.g., `logger = logging.getLogger(__name__)` in `massive_client.py`, `factory.py`, `stream.py`)
-- No structured/external log aggregation detected
+- Backend: Python stdlib `logging` module used throughout (`logger = logging.getLogger(__name__)` pattern, e.g. `backend/app/main.py`, `backend/app/market/massive_client.py`, `backend/app/llm/client.py`, `backend/app/api/chat.py`) — no structured logging framework or external log shipping configured
+- Frontend: no dedicated logging library; browser console only
 
 ## CI/CD & Deployment
 
 **Hosting:**
-- Not yet deployed; per `planning/PLAN.md` §11, target is a single Docker container (multi-stage Node → Python build) runnable via `docker run`, with optional cloud deployment to AWS App Runner or Render as a stretch goal
-- No `Dockerfile` currently present in this checkout
+- No cloud-specific deployment configuration is committed (e.g., no Terraform in a `deploy/` directory yet, though `planning/PLAN.md` §11 mentions this as a stretch goal for AWS App Runner/Render)
+- Deployment target is a generic Docker container runnable via `docker run` / `docker-compose.yml` (`Dockerfile`, `docker-compose.yml`)
 
 **CI Pipeline:**
-- GitHub Actions workflows present but scoped to Claude Code automation, not app CI/CD:
-  - `.github/workflows/claude.yml` — triggers Claude Code on `@claude` mentions in issues/PR comments/reviews; uses `anthropics/claude-code-action@v1`, secret `CLAUDE_CODE_OAUTH_TOKEN`
-  - `.github/workflows/claude-code-review.yml` — (present, not read in detail; companion Claude review automation)
-- No test/build/deploy pipeline (e.g., running pytest or Playwright on push) detected in `.github/workflows/`
+- GitHub Actions — `.github/workflows/claude.yml` and `.github/workflows/claude-code-review.yml` integrate the `anthropics/claude-code-action@v1` GitHub Action, triggered by `@claude` mentions in issues/PR comments/reviews. This automates AI-assisted code review/development, not build/test/deploy — there is no separate CI workflow that runs pytest/vitest/playwright on push or PR in `.github/workflows/`
+- Auth for the Claude Code Action: `secrets.CLAUDE_CODE_OAUTH_TOKEN` (GitHub Actions secret)
+- E2E tests are run manually/locally via `test/docker-compose.test.yml` (`docker compose -f test/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from playwright`), not wired into GitHub Actions
 
 ## Environment Configuration
 
-**Required env vars (per `planning/PLAN.md` and current `.env`):**
-- `OPENROUTER_API_KEY` — required for AI chat (planned feature; not yet consumed by any implemented code)
-- `MASSIVE_API_KEY` — optional; consumed today by `backend/app/market/factory.py` to select real market data over the simulator
-- `LLM_MOCK` — optional, planned flag for deterministic test-mode LLM responses (not yet implemented)
+**Required env vars:**
+- `OPENROUTER_API_KEY` — required for real (non-mocked) AI chat calls via LiteLLM/OpenRouter/Cerebras
+
+**Optional env vars:**
+- `MASSIVE_API_KEY` — enables real market data via the Massive/Polygon.io REST API; absent/empty falls back to the built-in GBM simulator
+- `LLM_MOCK` — `"true"` enables deterministic mock LLM responses (`backend/app/llm/mock.py`), used by default in E2E tests (`test/docker-compose.test.yml` sets `LLM_MOCK=true` and `OPENROUTER_API_KEY=unused-in-mock-mode`)
 
 **Secrets location:**
-- Project-root `.env` file (gitignored via `.gitignore`); confirmed to exist with at least the key name `OPENROUTER_API_KEY` (value not read per policy)
-- No `.env.example` currently tracked in the repo, despite being referenced in `README.md`'s Quick Start (`cp .env.example .env`)
+- `.env` file at the repo root (gitignored — confirmed present locally but its contents were not read; `.env.example` is committed as a template with no real secrets)
+- Passed into the container via `docker run --env-file .env` or `docker-compose.yml`'s `env_file: .env` directive — never baked into the image
+- No secrets manager (Vault, AWS Secrets Manager, etc.) integration
 
 ## Webhooks & Callbacks
 
 **Incoming:**
-- None. Market data uses REST polling (Massive) or in-process simulation, not push/webhook delivery.
+- None — the backend exposes only its own REST/SSE API (`/api/*`); no inbound webhook endpoints from third parties
 
 **Outgoing:**
-- None detected.
+- None — no outbound webhook dispatch (e.g., Slack/Discord notifications) found in the codebase
 
 ---
 

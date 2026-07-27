@@ -2,189 +2,290 @@
 
 **Analysis Date:** 2026-07-27
 
-## Implementation Status Summary
-
-Only `backend/app/market/` (market data subsystem) and its tests are fully built. Every other directory listed in `planning/PLAN.md`'s target structure exists as an empty placeholder or is entirely absent:
-
-| Planned directory | Status |
-|---|---|
-| `backend/app/market/` | **Built** — full implementation + passing tests |
-| `backend/app/api/` | Empty (only `__pycache__`) |
-| `backend/app/services/` | Empty (only `__pycache__`) |
-| `backend/app/llm/` | Empty (only `__pycache__`) |
-| `backend/db/` | Empty (only `__pycache__`) |
-| `frontend/` | Empty directory, no files at all |
-| `test/` | Only `node_modules/` and stale `test-results/.last-run.json`; no test specs, no `docker-compose.test.yml`, no `package.json` |
-| `scripts/` | Does not exist |
-| `Dockerfile` / `docker-compose.yml` | Does not exist at repo root |
-
-`backend/tests/{api,db,llm,services}/` each contain only stale compiled `.pyc` files referencing test modules (`test_chat`, `test_routes`, `test_connection`, `test_crud`, `test_client`, `test_mock`, `test_portfolio_service`, `test_watchlist_service`) whose `.py` source is not present in the working tree — evidence of prior work that isn't currently checked in.
-
 ## Directory Layout
 
 ```
 finally/
-├── .claude/                     # Claude Code / GSD tooling config (agents, commands, skills, hooks)
-├── .github/workflows/           # CI: claude.yml, claude-code-review.yml
-├── .planning/
-│   └── codebase/                # Generated codebase maps (this file lives here)
-├── backend/                     # FastAPI uv project (Python) — SEE DETAIL BELOW
+├── backend/                        # FastAPI uv project (Python 3.12)
 │   ├── app/
-│   │   ├── market/              # Market data subsystem — FULLY IMPLEMENTED
-│   │   ├── api/                 # REST routes — EMPTY (planned)
-│   │   ├── services/            # Business logic — EMPTY (planned)
-│   │   └── llm/                 # LLM chat integration — EMPTY (planned)
-│   ├── db/                      # Schema/seed/migration logic — EMPTY (planned)
-│   ├── tests/                   # pytest suite, mirrors app/ structure
-│   ├── market_data_demo.py      # Standalone Rich terminal demo (manual run)
-│   ├── pyproject.toml           # uv project manifest
-│   ├── uv.lock                  # Locked dependency versions
-│   └── CLAUDE.md                # Backend-specific dev guide (market data API reference)
-├── frontend/                    # Next.js TypeScript project — EMPTY, not started
-├── planning/                    # Project-wide agent documentation (source of truth)
-│   ├── PLAN.md                  # Full project specification
-│   ├── MARKET_DATA_SUMMARY.md   # Summary of completed market data work
-│   └── archive/                 # Historical design docs for market data
-├── test/                        # Playwright E2E scaffold — only node_modules present
-├── db/                          # Runtime SQLite volume mount point
-│   └── finally.db               # Existing DB file (81KB) — no schema code produces it currently
-├── CLAUDE.md                    # Root project instructions (points to planning/PLAN.md)
-├── README.md                    # Project overview, quick start (aspirational — Docker build not yet possible)
-├── LICENSE
-└── .env                         # Gitignored; OPENROUTER_API_KEY etc. (contents not read/quoted)
+│   │   ├── main.py                 # create_app() factory, lifespan, router registration, static mount
+│   │   ├── deps.py                 # Request-scoped DB connection context manager
+│   │   ├── db_utils.py             # Plain sqlite3 connection opener (no reseeding)
+│   │   ├── schemas.py              # Pydantic request/response models, ticker normalization
+│   │   ├── api/                    # Thin FastAPI route handlers, one file per resource
+│   │   │   ├── portfolio.py        # GET /api/portfolio, POST /api/portfolio/trade, GET /api/portfolio/history
+│   │   │   ├── watchlist.py        # GET/POST /api/watchlist, DELETE /api/watchlist/{ticker}
+│   │   │   ├── chat.py             # POST /api/chat
+│   │   │   └── health.py           # GET /api/health
+│   │   ├── services/                # Business logic, no FastAPI import
+│   │   │   ├── portfolio.py        # execute_trade(), get_portfolio_state(), TradeError
+│   │   │   └── watchlist.py        # add/remove_ticker_to/from_watchlist(), get_watchlist_with_prices()
+│   │   ├── market/                  # Self-contained market data subsystem
+│   │   │   ├── interface.py        # MarketDataSource ABC
+│   │   │   ├── models.py           # PriceUpdate dataclass
+│   │   │   ├── cache.py            # PriceCache (thread-safe, versioned)
+│   │   │   ├── simulator.py        # SimulatorDataSource (GBM)
+│   │   │   ├── massive_client.py   # MassiveDataSource (REST polling)
+│   │   │   ├── factory.py          # create_market_data_source() env-based selection
+│   │   │   ├── stream.py           # SSE router factory (create_stream_router)
+│   │   │   └── seed_prices.py      # Default tickers + per-ticker GBM params
+│   │   └── llm/                     # LLM chat subsystem
+│   │       ├── client.py           # call_llm() -- real LiteLLM/OpenRouter/Cerebras call
+│   │       ├── mock.py             # build_mock_response() -- LLM_MOCK=true responder
+│   │       ├── prompts.py          # SYSTEM_PROMPT + build_messages()
+│   │       └── schemas.py          # ChatLLMResponse / TradeAction / WatchlistAction
+│   ├── db/                          # SQLite persistence layer (separate top-level package from app/)
+│   │   ├── connection.py           # get_connection(), init_db(), DEFAULT_DB_PATH
+│   │   ├── schema.sql               # 6 idempotent CREATE TABLE statements
+│   │   ├── seed.py                 # seed_default_data(): default profile + 10-ticker watchlist
+│   │   └── crud.py                 # Per-table read/write helpers, re-exported via db/__init__.py
+│   ├── tests/                       # pytest, mirrors app/ + db/ structure
+│   │   ├── api/                    # Route-level tests via FastAPI TestClient
+│   │   ├── services/                # Service-layer unit tests (no FastAPI)
+│   │   ├── market/                  # Market data subsystem tests
+│   │   ├── llm/                    # LLM client/mock tests
+│   │   └── db/                     # DB connection/CRUD tests
+│   ├── market_data_demo.py         # Standalone rich-terminal demo of app/market/*
+│   ├── pyproject.toml               # uv project config, dependencies, ruff/pytest config
+│   ├── uv.lock
+│   └── CLAUDE.md                    # Backend developer guide (conventions, module layout, gotchas)
+├── frontend/                        # Next.js TypeScript project (static export)
+│   └── src/
+│       ├── app/                     # Next.js App Router entry
+│       │   ├── layout.tsx
+│       │   ├── page.tsx            # Entire workstation composition (client component)
+│       │   └── globals.css
+│       ├── components/              # One directory per feature area
+│       │   ├── watchlist/          # WatchlistPanel, WatchlistRow, Sparkline
+│       │   ├── chart/              # MainChart
+│       │   ├── portfolio/          # PositionsTable, PortfolioHeatmap, PnlChart
+│       │   ├── trade/              # TradeBar
+│       │   ├── chat/               # ChatPanel, ChatMessageBubble, types.ts
+│       │   ├── Header.tsx
+│       │   ├── ConnectionDot.tsx
+│       │   └── TickerTape.tsx
+│       ├── context/
+│       │   └── PriceStreamContext.tsx  # SSE connection, price map, chart history buffer
+│       ├── hooks/                   # Per-domain data fetching/mutation
+│       │   ├── usePortfolio.ts
+│       │   ├── useWatchlist.ts
+│       │   ├── usePortfolioHistory.ts
+│       │   └── usePriceFlash.ts
+│       ├── types/
+│       │   └── api.ts              # TS types mirroring the backend API contract exactly
+│       ├── lib/                     # EXPECTED but MISSING from the working tree -- see note below
+│       │   ├── api.ts               # (missing) fetch wrapper: api.getPortfolio/trade/getWatchlist/chat/...
+│       │   ├── format.ts            # (missing) formatPrice/formatPercent/formatCurrencyPrecise/...
+│       │   └── colors.ts            # (missing) pnlToFill()
+│       └── test/                    # Vitest setup + EventSource mock
+│           ├── setup.ts
+│           └── mockEventSource.ts
+│       (*.test.tsx / *.test.ts files are co-located with the component/hook they test)
+├── db/                               # Runtime volume mount point (SQLite file lives here)
+│   └── .gitkeep                     # finally.db itself is gitignored
+├── planning/                         # Project-wide agent documentation
+│   ├── PLAN.md                      # The project specification (source of truth)
+│   ├── MARKET_DATA_SUMMARY.md
+│   └── archive/                     # Superseded planning docs
+├── .planning/                        # GSD tool-managed planning artifacts (this codebase map lives here)
+│   └── codebase/
+├── scripts/                          # Docker start/stop wrappers
+│   ├── start_mac.sh / stop_mac.sh
+│   └── start_windows.ps1 / stop_windows.ps1
+├── test/                             # Playwright E2E tests (separate from unit tests)
+│   ├── docker-compose.test.yml     # App container + Playwright container
+│   ├── playwright.config.ts
+│   └── tests/
+│       ├── 01-fresh-start.spec.ts
+│       ├── 02-watchlist.spec.ts
+│       ├── 03-buy.spec.ts
+│       ├── 04-sell.spec.ts
+│       ├── 05-visualization.spec.ts
+│       ├── 06-chat.spec.ts
+│       ├── 07-sse-resilience.spec.ts
+│       └── helpers.ts
+├── .github/workflows/                # Claude Code GitHub Actions (claude.yml, claude-code-review.yml)
+├── Dockerfile                        # Multi-stage: node:20-slim (frontend build) -> python:3.12-slim (backend + static export)
+├── docker-compose.yml                # Convenience wrapper around `docker build`/`docker run`
+├── .env / .env.example               # OPENROUTER_API_KEY, MASSIVE_API_KEY, LLM_MOCK
+├── CLAUDE.md                         # Root project instructions, pulls in planning/PLAN.md
+└── README.md
 ```
 
 ## Directory Purposes
 
-**`backend/app/market/`:**
-- Purpose: Live/simulated price generation, thread-safe caching, and SSE delivery. The one fully working vertical slice of the system.
-- Contains: Abstract interface (`interface.py`), two `MarketDataSource` implementations (`simulator.py`, `massive_client.py`), factory (`factory.py`), cache (`cache.py`), dataclasses (`models.py`), SSE router factory (`stream.py`), static seed data (`seed_prices.py`), and `__init__.py` re-exporting the public API.
-- Key files: `backend/app/market/__init__.py` (defines the public surface: `PriceCache`, `PriceUpdate`, `MarketDataSource`, `create_market_data_source`, `create_stream_router`).
+**`backend/app/api/`:**
+- Purpose: HTTP boundary only — one `APIRouter` per resource
+- Contains: Route handler functions, no business logic
+- Key files: `chat.py` is the largest and most complex (auto-executes LLM-decided actions)
 
-**`backend/app/api/`, `backend/app/services/`, `backend/app/llm/`:**
-- Purpose (per PLAN.md): REST endpoints, portfolio/watchlist business logic, and LLM chat integration respectively.
-- Contains: Currently nothing but `__pycache__`. No `__init__.py`, no source files.
-- This is where the bulk of remaining backend work belongs.
+**`backend/app/services/`:**
+- Purpose: framework-agnostic business logic, reused by both REST routes and the chat route
+- Contains: `portfolio.py` (trade execution + valuation), `watchlist.py` (add/remove that syncs DB + live market source)
+- Key files: `portfolio.py`'s `execute_trade()` is the single trade-execution code path in the whole app
+
+**`backend/app/market/`:**
+- Purpose: self-contained, reusable market-data subsystem (also driven standalone by `backend/market_data_demo.py`)
+- Contains: abstract interface + two implementations (simulator, Massive) + shared cache + SSE router
+- Key files: `interface.py` (contract), `factory.py` (source selection), `cache.py` (shared state)
+
+**`backend/app/llm/`:**
+- Purpose: everything related to turning a chat message into a structured, auto-executable response
+- Contains: real client, mock responder, prompt assembly, structured-output schema
+- Key files: `mock.py`'s docstring documents the exact deterministic rules used under `LLM_MOCK=true`
 
 **`backend/db/`:**
-- Purpose (per PLAN.md §7): SQLite schema SQL, lazy initialization on first request, seed data (default user + 10-ticker watchlist).
-- Contains: Currently nothing but `__pycache__`.
+- Purpose: pure persistence — schema, lazy init/seed, CRUD; no validation or business rules
+- Contains: `schema.sql` (6 tables), `seed.py`, `crud.py`, `connection.py`
+- Key files: `connection.py`'s `DEFAULT_DB_PATH` resolves `<repo_root>/db/finally.db` by walking up from `backend/db/connection.py`, so it works identically regardless of process cwd (local dev vs. container)
 
 **`backend/tests/`:**
-- Purpose: pytest suite, mirrors `backend/app/` package structure 1:1.
-- Contains: `backend/tests/market/` fully populated (`test_cache.py`, `test_factory.py`, `test_massive.py`, `test_models.py`, `test_simulator.py`, `test_simulator_source.py`) plus shared `conftest.py`. `backend/tests/{api,db,llm,services}/` are effectively empty (source deleted, only stale bytecode remains).
-- Key files: `backend/tests/conftest.py` (shared fixtures).
+- Purpose: pytest suite, directory structure mirrors `app/` (`api/`, `services/`, `market/`, `llm/`) plus `db/`
+- Contains: fixtures in `conftest.py` at each level; `tests/conftest.py` (root) defines `FakeMarketDataSource` shared by API and service tests
 
-**`frontend/`:**
-- Purpose (per PLAN.md §10): Next.js static-export SPA — watchlist grid, sparklines, main chart, heatmap, P&L chart, positions table, trade bar, AI chat panel, Tailwind dark theme.
-- Contains: Nothing. Directory is empty — no `package.json`, no `next.config`, no `src/`.
+**`frontend/src/app/`:**
+- Purpose: Next.js App Router entry point; the whole workstation is one client component tree
+- Contains: `page.tsx` (composition + top-level state: selected ticker, chat collapsed, history refresh key)
+
+**`frontend/src/components/`:**
+- Purpose: presentation, grouped by feature area (one subdirectory per panel)
+- Contains: `watchlist/`, `chart/`, `portfolio/`, `trade/`, `chat/` subdirectories; a few cross-cutting components (`Header.tsx`, `ConnectionDot.tsx`, `TickerTape.tsx`) at the top level
+
+**`frontend/src/context/`:**
+- Purpose: the one piece of app-wide client state (the SSE price stream)
+- Contains: `PriceStreamContext.tsx` only
+
+**`frontend/src/hooks/`:**
+- Purpose: per-domain REST data fetching + mutation, each hook owns its own polling/loading/error state
+- Contains: `usePortfolio.ts`, `useWatchlist.ts`, `usePortfolioHistory.ts`, `usePriceFlash.ts`
+
+**`frontend/src/lib/` (MISSING FROM WORKING TREE):**
+- Purpose (expected): `api.ts` — a shared `fetch`-based client (`api.getPortfolio`, `api.trade`, `api.getWatchlist`, `api.addWatchlistTicker`, `api.removeWatchlistTicker`, `api.getPortfolioHistory`, `api.chat`) plus an `ApiError` class; `format.ts` — shared number/currency/time formatters (`formatPrice`, `formatPercent`, `formatCurrencyPrecise`, `formatSignedCurrency`, `formatQuantity`, `formatTime`); `colors.ts` — `pnlToFill()` for the heatmap.
+- Status: absent on disk. `.gitignore`'s line-17 `lib/` rule (a leftover from the Python-oriented root `.gitignore` template, which is not path-scoped) unintentionally also matches `frontend/src/lib/`, so the directory that ~10 frontend files import from (`@/lib/api`, `@/lib/format`, `@/lib/colors`) is not tracked in git and not present in this working tree. It exists in project git history (commit `ee495c0`, "Added short sell protection and toast"). **The frontend cannot currently build or run** (`npm run build` / `next dev`) until this is fixed — either restore the directory or fix `.gitignore` (scope the `lib/` rule, e.g. to `backend/**/lib/`, or remove it since Python venvs are already excluded via `.venv/`).
+
+**`frontend/src/test/`:**
+- Purpose: Vitest test infrastructure shared across component/hook tests
+- Contains: `setup.ts` (Vitest/RTL setup), `mockEventSource.ts` (fake `EventSource` for SSE-dependent tests)
+
+**`db/` (repo root):**
+- Purpose: Docker volume mount target; `finally.db` is created here at runtime by the backend
+- Generated: Yes (`finally.db` itself)
+- Committed: Only `.gitkeep`; the `.db` file is gitignored
 
 **`planning/`:**
-- Purpose: Shared contract/documentation for the multi-agent build process.
-- Contains: `PLAN.md` (full spec — canonical reference for anything not yet built), `MARKET_DATA_SUMMARY.md` (summary of the completed market data component), `archive/` (design docs: `MARKET_DATA_DESIGN.md`, `MARKET_DATA_REVIEW.md`, `MARKET_INTERFACE.md`, `MARKET_SIMULATOR.md`, `MASSIVE_API.md`).
+- Purpose: project-wide specification and completed-work summaries, read by both humans and agents
+- Contains: `PLAN.md` (the spec), `MARKET_DATA_SUMMARY.md`, `archive/` (superseded docs)
 
-**`test/`:**
-- Purpose (per PLAN.md §12): Playwright E2E tests plus `docker-compose.test.yml` to spin up app + Playwright containers.
-- Contains: Only `node_modules/` (dependencies installed) and `test-results/.last-run.json` (stale run artifact). No spec files, no `package.json`, no compose file present in the repo yet.
+**`test/` (repo root, distinct from `frontend/src/test/`):**
+- Purpose: Playwright E2E tests against the full built container, plus the docker-compose file that spins up app + Playwright containers together (kept out of the production image)
+- Contains: numbered spec files run roughly in scenario order (`01-fresh-start` through `07-sse-resilience`), `helpers.ts` for shared setup
 
-**`db/`:**
-- Purpose: Docker volume mount target for the SQLite database at runtime (maps to `/app/db` in the container per PLAN.md §11).
-- Contains: `finally.db` (81KB) already present, despite no schema/init code existing yet in `backend/db/` — likely a leftover artifact from earlier (reverted) work. Treat with caution; don't assume its schema matches PLAN.md §7 without inspecting it directly.
-
-**`.claude/`:**
-- Purpose: Claude Code / GSD (Get Shit Done) tooling — agent definitions, slash commands, skills (including `cerebras` skill referenced by PLAN.md §9 for LLM integration), hooks, install state.
-- Not part of the application runtime; supports the AI-agent-driven development workflow itself.
+**`scripts/`:**
+- Purpose: idempotent Docker build/run/stop wrappers for macOS/Linux (`.sh`) and Windows (`.ps1`)
 
 ## Key File Locations
 
 **Entry Points:**
-- `backend/market_data_demo.py`: Manual terminal demo of the market simulator (run via `uv run market_data_demo.py`). Not a server entry point.
-- No FastAPI app entry point exists yet. When created, expect it at `backend/app/main.py` or `backend/app/app.py` per convention implied by `pyproject.toml`'s `[tool.hatch.build.targets.wheel] packages = ["app"]`.
+- `backend/app/main.py`: FastAPI app factory + startup wiring; run via `uv run uvicorn app.main:app --port 8000`
+- `frontend/src/app/page.tsx`: the entire frontend UI composition
+- `backend/market_data_demo.py`: standalone terminal demo of the market data subsystem
 
 **Configuration:**
-- `backend/pyproject.toml`: Python project manifest — dependencies (`fastapi`, `uvicorn[standard]`, `numpy`, `massive`, `rich`), dev deps (`pytest`, `pytest-asyncio`, `pytest-cov`, `ruff`), ruff/pytest/coverage config.
-- `backend/uv.lock`: Locked dependency graph.
-- `.env` (gitignored, root): Runtime environment variables (`OPENROUTER_API_KEY`, `MASSIVE_API_KEY`, `LLM_MOCK`) — existence only noted, contents not read.
-- `CLAUDE.md` (root): Points agents to `planning/PLAN.md` as the canonical spec.
-- `backend/CLAUDE.md`: Backend-specific quick reference — market data public API, test/lint commands, demo command.
+- `.env` / `.env.example` (repo root): `OPENROUTER_API_KEY`, `MASSIVE_API_KEY`, `LLM_MOCK`
+- `backend/pyproject.toml`: Python deps, ruff config, pytest config
+- `frontend/next.config.js`: static export config, dev-only `/api/*` rewrite proxy to `localhost:8000`
+- `frontend/tailwind.config.js`: dark-theme color tokens (`base`, `ink`, `accent`, `signal`)
+- `Dockerfile` / `docker-compose.yml` (repo root): single-container multi-stage build
 
 **Core Logic:**
-- `backend/app/market/simulator.py`: GBM price simulation math and `SimulatorDataSource`.
-- `backend/app/market/massive_client.py`: Real market data via Massive (Polygon.io) REST polling.
-- `backend/app/market/cache.py`: Thread-safe shared price cache — the integration point between data sources and any future consumer (SSE, portfolio valuation, trade execution).
-- `backend/app/market/stream.py`: SSE endpoint factory (`GET /api/stream/prices`).
+- `backend/app/services/portfolio.py`: trade execution + valuation (the most important single file in the backend)
+- `backend/app/market/cache.py` + `backend/app/market/stream.py`: live price plumbing
+- `backend/app/api/chat.py`: LLM-driven auto-execution orchestration
+- `frontend/src/context/PriceStreamContext.tsx`: SSE consumption + client-side chart history
 
 **Testing:**
-- `backend/tests/market/`: Full test coverage for the market module (mirrors source file names with `test_` prefix).
-- `backend/tests/conftest.py`: Shared pytest fixtures.
-- Run via `uv run --extra dev pytest -v` from `backend/` (see `backend/CLAUDE.md`).
+- `backend/tests/`: pytest, run via `uv run --extra dev pytest -v` (from `backend/`)
+- `frontend/src/**/*.test.{ts,tsx}`: Vitest, co-located with source, run via `npm run test` (from `frontend/`)
+- `test/tests/*.spec.ts`: Playwright E2E, run via the `test/docker-compose.test.yml` stack
 
 ## Naming Conventions
 
-**Files:**
-- Python: `snake_case.py` throughout (`seed_prices.py`, `massive_client.py`, `market_data_demo.py`).
-- Test files: `test_<module_under_test>.py`, one test file per source module, in a mirrored subdirectory (`backend/app/market/simulator.py` → `backend/tests/market/test_simulator.py`).
-- Some modules get an extra behavior-focused test file alongside the mirror (e.g. `test_simulator.py` for `GBMSimulator` math plus `test_simulator_source.py` for `SimulatorDataSource` lifecycle) — when a source file has two responsibilities (pure logic class + async wrapper class), consider splitting tests the same way.
+**Backend (Python) files:**
+- `snake_case.py` throughout; one module per resource/concern (`portfolio.py`, `watchlist.py`, `chat.py` repeated identically across `api/`, `services/`, and — for market data — `market/`/`llm/`)
+- Test files: `test_<module>.py`, mirroring the source module name one directory level down (`tests/api/test_routes.py`, `tests/services/test_portfolio_service.py`)
 
-**Directories:**
-- Python package directories use `snake_case` and always contain `__init__.py` that re-exports the intended public API (see `backend/app/market/__init__.py`'s explicit `__all__`) — internal modules (`cache.py`, `models.py`, etc.) are implementation details; other packages should import from the package root (`from app.market import PriceCache`), not from submodules directly.
-- Documentation directories in `planning/` use `UPPER_SNAKE_CASE.md` for individual docs (`PLAN.md`, `MARKET_DATA_SUMMARY.md`) and lowercase for grouping directories (`archive/`).
+**Backend (Python) identifiers:**
+- Functions/variables: `snake_case` (`execute_trade`, `get_portfolio_state`)
+- Classes: `PascalCase` (`PriceCache`, `TradeError`, `SimulatorDataSource`)
+- Constants: `UPPER_SNAKE_CASE` (`DEFAULT_DB_PATH`, `SNAPSHOT_INTERVAL_SECONDS`, `SEED_WATCHLIST_TICKERS`)
 
-**Classes:**
-- `PascalCase`, suffix indicates role: `*DataSource` for `MarketDataSource` implementations (`SimulatorDataSource`, `MassiveDataSource`), `*Cache` for stores (`PriceCache`), `*Update` for immutable snapshots (`PriceUpdate`).
+**Frontend (TypeScript/React) files:**
+- Components: `PascalCase.tsx` (`WatchlistPanel.tsx`, `PortfolioHeatmap.tsx`)
+- Hooks: `camelCase.ts` prefixed `use` (`usePortfolio.ts`, `usePriceFlash.ts`)
+- Non-component modules: `camelCase.ts` (`api.ts`, `format.ts`, `colors.ts` — see missing-`lib/` note)
+- Tests: `<SourceName>.test.{ts,tsx}`, co-located in the same directory as the source file (not a separate `__tests__/` tree)
 
-**Functions:**
-- `snake_case`, factory functions prefixed `create_` (`create_market_data_source`, `create_stream_router`) — this is the established convention for any future factory (e.g. a future `create_app()` or `create_portfolio_router()` should follow suit).
+**Frontend identifiers:**
+- Components/types/interfaces: `PascalCase` (`WatchlistPanel`, `PriceUpdate`, `ChatResponse`)
+- Functions/variables/hooks: `camelCase` (`executeTrade`, `usePriceStream`)
+- Path alias `@/*` maps to `frontend/src/*` (configured in `frontend/tsconfig.json`)
 
 ## Where to Add New Code
 
-**New REST API route (e.g. `/api/portfolio`, `/api/watchlist`, `/api/chat`, `/api/health` from PLAN.md §8):**
-- Implementation: `backend/app/api/<resource>.py` (e.g. `backend/app/api/portfolio.py`), following the `create_stream_router(...)` factory pattern already established in `backend/app/market/stream.py` — a function that takes shared dependencies (cache, db connection) and returns a configured `APIRouter`.
-- Tests: `backend/tests/api/test_<resource>.py`.
+**New backend REST endpoint:**
+- Route handler: `backend/app/api/<resource>.py` (new file, or add to an existing router)
+- Business logic (if any): `backend/app/services/<resource>.py`
+- Request/response schema: `backend/app/schemas.py`
+- Register the router: `backend/app/main.py` (`app.include_router(...)`, before the static mount)
+- Tests: `backend/tests/api/test_<resource>.py` (route-level, `TestClient`) and `backend/tests/services/test_<resource>_service.py` (logic-level, no FastAPI)
 
-**New business logic (trade execution, P&L calc, watchlist mutation):**
-- Implementation: `backend/app/services/<domain>_service.py` (e.g. `backend/app/services/portfolio_service.py`, `backend/app/services/watchlist_service.py` — names implied by stale test bytecode `test_portfolio_service`, `test_watchlist_service`).
-- Tests: `backend/tests/services/test_<domain>_service.py`.
+**New market data source:**
+- Implementation: `backend/app/market/<name>_client.py`, implementing `MarketDataSource` from `app/market/interface.py`
+- Wire into selection: `backend/app/market/factory.py`
+- Tests: `backend/tests/market/test_<name>.py`
 
-**Database schema/access:**
-- Schema + lazy-init logic: `backend/db/schema.py` or `backend/db/init.py` (naming implied by stale test bytecode `test_connection`, `test_crud` — suggests a `connection.py` module and CRUD helpers).
-- Tests: `backend/tests/db/test_connection.py`, `backend/tests/db/test_crud.py`.
+**New DB table/column:**
+- Schema: `backend/db/schema.sql` (idempotent `CREATE TABLE IF NOT EXISTS`)
+- CRUD helpers: `backend/db/crud.py`, re-exported from `backend/db/__init__.py`
+- Seed data (if needed): `backend/db/seed.py`
 
-**LLM chat integration:**
-- Implementation: `backend/app/llm/client.py` (LiteLLM→OpenRouter call + structured output parsing) and a mock-mode module (naming implied by stale test bytecode `test_client`, `test_mock`), using the `cerebras-inference` skill per PLAN.md §9. Check `.claude/skills/cerebras/` for the skill reference before implementing.
-- Tests: `backend/tests/llm/test_client.py`, `backend/tests/llm/test_mock.py`.
+**New frontend panel/feature:**
+- Component(s): `frontend/src/components/<feature>/` (new subdirectory, matching the existing per-feature grouping)
+- Data hook: `frontend/src/hooks/use<Feature>.ts`
+- Shared types: extend `frontend/src/types/api.ts` to match the backend contract exactly
+- API calls: add a method to the `api` client in `frontend/src/lib/api.ts` (restore this file first — see missing-`lib/` note)
+- Wire into the page: `frontend/src/app/page.tsx`
+- Tests: co-located `<Component>.test.tsx` / `<hook>.test.ts`
 
-**New market data feature (additional data source, new cache method):**
-- Follow the existing pattern exactly: add methods to `MarketDataSource` ABC (`backend/app/market/interface.py`) first, implement in both `SimulatorDataSource` and `MassiveDataSource`, add corresponding cache methods to `PriceCache` if needed (`backend/app/market/cache.py`), export from `backend/app/market/__init__.py`.
-- Tests: `backend/tests/market/test_<module>.py`.
-
-**Frontend (not started):**
-- Scaffold a fresh Next.js TypeScript project at `frontend/` with `output: 'export'` static export mode, Tailwind CSS, per PLAN.md §10-11. No existing conventions to follow yet — this is greenfield.
-
-**FastAPI app wiring (highest priority missing piece):**
-- Create `backend/app/main.py` (or equivalent) that: constructs a shared `PriceCache`, calls `create_market_data_source(cache)` and `await source.start(default_tickers)` on startup, mounts `create_stream_router(cache)` plus future `api/` routers, serves the frontend static export from `/`, and initializes the DB lazily. Use FastAPI lifespan events for startup/shutdown of the background market data task (`await source.stop()` on shutdown).
+**New E2E scenario:**
+- Add a numbered spec file to `test/tests/` (e.g. `08-<scenario>.spec.ts`), following the existing fresh-start/watchlist/buy/sell/visualization/chat/sse ordering
 
 ## Special Directories
 
-**`db/`:**
-- Purpose: Runtime SQLite volume mount (maps to `/app/db` in Docker per PLAN.md §11).
-- Generated: Yes (`finally.db` is produced by backend DB-init code at runtime).
-- Committed: No — `finally.db` should be gitignored (verify `.gitignore` covers `db/*.db`); the `db/` directory itself is kept via a `.gitkeep` per PLAN.md's intended structure.
-
-**`.claude/`, `.github/`:**
-- Purpose: Tooling/CI configuration, not application code.
-- Generated: Partially (`.claude/gsd-*` state files are tool-managed).
-- Committed: Yes (agent/workflow config is checked in).
-
 **`backend/.venv/`, `backend/.pytest_cache/`, `backend/.ruff_cache/`, `**/__pycache__/`:**
-- Purpose: Python virtualenv and tool caches.
-- Generated: Yes.
-- Committed: No (should be gitignored).
+- Purpose: local Python tooling caches
+- Generated: Yes
+- Committed: No
 
-**`test/node_modules/`:**
-- Purpose: Playwright/JS dependencies for E2E testing, installed ahead of actual test specs being written.
-- Generated: Yes.
-- Committed: No.
+**`frontend/out/` (not present until built):**
+- Purpose: Next.js static export output, produced by `npm run build`, is what `backend/app/main.py` mounts at `/`
+- Generated: Yes
+- Committed: No
+
+**`frontend/node_modules/`, `test/node_modules/`:**
+- Purpose: npm dependency trees for the frontend app and the Playwright E2E harness respectively (separate `package.json`s)
+- Generated: Yes
+- Committed: No
+
+**`db/` (repo root):**
+- Purpose: Docker volume mount target for the runtime SQLite file
+- Generated: `finally.db` is created lazily on first backend startup
+- Committed: Only `.gitkeep`
+
+**`.claude/`, `.github/workflows/`:**
+- Purpose: Claude Code / GSD tooling configuration and GitHub Actions workflows for AI-assisted development
+- Generated: Partially (some subdirectories are installed tooling)
+- Committed: Yes (tooling config), though `.claude/gsd-*` state files may be environment-specific
 
 ---
 

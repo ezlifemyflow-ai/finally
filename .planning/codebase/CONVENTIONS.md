@@ -2,146 +2,142 @@
 
 **Analysis Date:** 2026-07-27
 
-## Scope Note
-
-Only the backend market-data subsystem (`backend/app/market/`) is implemented and committed as of this analysis. `backend/app/api/`, `backend/app/llm/`, `backend/app/services/`, `backend/app/db/`, top-level `db/`, and the entire `frontend/` directory are empty (per `planning/PLAN.md` and `CLAUDE.md`, "the market data component has been completed... The remainder of the platform is still to be developed"). The conventions below are extracted from the market-data code and its tests — treat them as the established baseline pattern to extend when building the remaining backend modules (`api`, `services`, `llm`) and the frontend.
+This is a two-language monorepo: a Python/FastAPI backend (`backend/`) and a TypeScript/Next.js frontend (`frontend/`), plus a standalone Playwright E2E suite (`test/`). Conventions differ per side and are documented separately below. `backend/CLAUDE.md` is the authoritative, actively-maintained backend developer guide — read it directly for anything not covered here; it is kept current by the backend engineers and is more detailed than this summary for module-by-module behavior contracts (DB-connection lifecycle, chat auto-execution rules, LLM mock behavior, etc).
 
 ## Naming Patterns
 
-**Files:**
-- Python modules: `snake_case.py` — `cache.py`, `factory.py`, `massive_client.py`, `seed_prices.py`, `simulator.py`, `stream.py` (`backend/app/market/`)
-- Test files mirror source module names with `test_` prefix: `test_cache.py` tests `cache.py`, `test_factory.py` tests `factory.py` (`backend/tests/market/`)
-- One additional test file per implementation for source-specific behavior beyond the interface, e.g. `test_simulator.py` (GBM math) vs `test_simulator_source.py` (async lifecycle) — both target `simulator.py`
+**Backend (Python) files:**
+- `snake_case.py` throughout: `app/services/portfolio.py`, `app/market/massive_client.py`, `db/connection.py`.
+- One responsibility per module; module name matches its primary export's domain (`app/llm/client.py` → `call_llm`, `app/llm/mock.py` → `build_mock_response`).
+- Test files mirror the module under test 1:1: `app/llm/client.py` → `tests/llm/test_client.py`.
 
-**Functions:**
-- `snake_case` throughout — `create_market_data_source`, `_generate_events`, `_rebuild_cholesky`
-- Private/internal functions and methods prefixed with a single underscore — `_add_ticker_internal`, `_pairwise_correlation`, `_poll_once`, `_run_loop`, `_fetch_snapshots`
-- Async functions use the same `snake_case` convention with no special suffix (no `_async` suffix); `async def` is the only marker
+**Backend functions/variables:**
+- `snake_case` for functions and variables: `execute_trade`, `get_portfolio_state`, `existing_qty`.
+- Private/internal helpers prefixed with a single underscore: `_snapshot_loop`, `_EPSILON`, `_TICKER_RE`, `_validate_ticker`.
+- Boolean-returning or boolean state uses `has_`/`is_` prefixes: `has_live_price`, `is_first_observation` (frontend equivalent).
 
-**Variables:**
-- `snake_case` — `price_cache`, `update_interval`, `event_probability`
-- Module-level constants are `UPPER_SNAKE_CASE` — `SEED_PRICES`, `TICKER_PARAMS`, `CORRELATION_GROUPS`, `TRADING_SECONDS_PER_YEAR`, `DEFAULT_DT` (`backend/app/market/simulator.py`, `backend/app/market/seed_prices.py`)
-- Instance attributes storing internal/mutable state prefixed with underscore — `self._cache`, `self._prices`, `self._task`, `self._lock`
+**Backend types:**
+- Pydantic models: `PascalCase` nouns ending in `Out`/`Request`/`Response` by direction — `PositionOut`, `TradeRequest`, `ChatResponse`. Enums: `PascalCase` class, lowercase member values (`TradeSide.buy = "buy"`).
+- Custom exceptions subclass the closest stdlib type and end in `Error`: `class TradeError(ValueError)`, `class LLMResponseError(...)`.
 
-**Types/Classes:**
-- `PascalCase` — `PriceUpdate`, `PriceCache`, `MarketDataSource`, `GBMSimulator`, `SimulatorDataSource`, `MassiveDataSource`
-- Test classes named `Test<SubjectUnderTest>` — `TestPriceCache`, `TestPriceUpdate`, `TestFactory`, `TestSimulatorDataSource`, `TestMassiveDataSource` (`backend/tests/market/*.py`)
-- Concrete implementations of an abstract base are named `<Source>DataSource` (`SimulatorDataSource`, `MassiveDataSource`) implementing `MarketDataSource`
+**Frontend (TypeScript) files:**
+- Components: `PascalCase.tsx` matching the exported component name — `WatchlistPanel.tsx`, `ChatMessageBubble.tsx`, `PnlChart.tsx`.
+- Hooks: `camelCase.ts` prefixed `use` — `usePriceFlash.ts`, `usePortfolioHistory.ts`, `useWatchlist.ts`.
+- Test files are co-located, same name + `.test.ts`/`.test.tsx` suffix — `usePriceFlash.ts` → `usePriceFlash.test.ts`, `WatchlistPanel.tsx` → `WatchlistPanel.test.tsx`.
+- Directories group by feature/domain, not by type: `components/watchlist/`, `components/chat/`, `components/portfolio/`, `components/trade/`, `components/chart/`.
+
+**Frontend functions/variables:**
+- `camelCase` throughout: `addTicker`, `getHistory`, `lastPriceRef`.
+- React hooks/components: exported as named exports (not default exports) — `export function usePriceFlash(...)`, `export function WatchlistPanel(...)`.
+- Types/interfaces: `PascalCase` — `PriceUpdate`, `HistoryPoint`, `UseWatchlistResult`. Prop-bag interfaces named `<Component>Props` (`ChatPanelProps`).
 
 ## Code Style
 
-**Formatting:**
-- No dedicated formatter config found (no `.prettierrc`/`black` config); `ruff` is configured for linting only via `backend/pyproject.toml`
-- Line length: 100 chars (`[tool.ruff] line-length = 100`), with `E501` (line too long) explicitly ignored — "handled by formatter" per comment, though no formatter is currently wired in
-- 4-space indentation throughout
+**Backend formatting/linting:**
+- Tool: `ruff` (`backend/pyproject.toml`, `[tool.ruff]`). `line-length = 100`, `target-version = "py312"`.
+- Lint rule sets: `E`, `F`, `I` (isort-style import sorting), `N` (naming), `W`. `E501` (line-too-long) explicitly ignored — deferred to the formatter.
+- Run: `uv run --extra dev ruff check app/ db/ tests/`.
+- Every module has `from __future__ import annotations` at the top when it uses modern type-hint syntax (`str | None`, `list[str]`) — see `app/services/portfolio.py`, `app/schemas.py`, `app/api/watchlist.py`.
+- Every module and every public function/class carries a docstring explaining *why*, not just *what* — this codebase leans heavily on docstrings-as-design-rationale (see `app/services/portfolio.py`'s module docstring on epsilon tolerance and atomic transactions, or `app/main.py`'s comment on router mount order). Match this style for new modules: explain non-obvious decisions inline, not just parameter shapes.
 
-**Linting:**
-- Tool: `ruff` (`backend/pyproject.toml`)
-- Target: `py312`
-- Selected rule sets: `E` (pycodestyle errors), `F` (pyflakes), `I` (isort/import sorting), `N` (pep8-naming), `W` (pycodestyle warnings)
-- Run: `uv run --extra dev ruff check app/ tests/` (`backend/CLAUDE.md`)
-
-**Type hints:**
-- Full type annotations on all public functions/methods, including return types (`-> None`, `-> PriceUpdate | None`, `-> dict[str, float]`)
-- `from __future__ import annotations` at the top of every module for forward-reference-friendly, lazy-evaluated annotations
-- Modern union syntax (`str | None`) rather than `Optional[str]`
-- `@dataclass(frozen=True, slots=True)` for immutable value objects (`backend/app/market/models.py`)
+**Frontend formatting/linting:**
+- TypeScript `strict: true` plus `noUncheckedIndexedAccess: true` (`frontend/tsconfig.json`) — index access on arrays/records returns `T | undefined`; code must guard accordingly (see `MockEventSource.instances[...]` null-checks).
+- Path alias `@/*` → `./src/*` (used everywhere: `@/types/api`, `@/hooks/useWatchlist`, `@/test/mockEventSource`). Always use the `@/` alias for cross-directory imports; use relative `./` imports only for same-directory siblings.
+- No dedicated ESLint config file was found in `frontend/` (`next lint` is defined as an npm script but no `eslint.config.mjs`/`.eslintrc*` exists) — do not assume custom lint rules are enforced beyond `next lint`'s defaults; TypeScript's `strict` compiler settings are the primary static-analysis guardrail.
+- Tailwind CSS for all styling (`frontend/tailwind.config.js`); no CSS modules or styled-components. Custom theme tokens (colors like `bg-base-800`, `text-ink-dim`, `border-border`) are defined in the Tailwind config — reuse these tokens rather than raw hex/arbitrary values in new components.
+- `"use client"` directive at the top of every interactive component/hook file that uses React state or browser APIs (`PriceStreamContext.tsx`, `useWatchlist.ts`, `ChatPanel.tsx`).
 
 ## Import Organization
 
-**Order (isort-style, enforced by ruff `I` rule):**
-1. `from __future__ import annotations` (always first, own line)
-2. Standard library imports (`asyncio`, `logging`, `math`, `os`, `random`, `time`, `threading`)
-3. Third-party imports (`numpy as np`, `fastapi`, `massive`)
-4. Local/relative imports (`.cache`, `.interface`, `.models`, `.seed_prices`)
+**Backend:**
+1. `from __future__ import annotations` (if present) first.
+2. Standard library imports.
+3. Third-party imports (`fastapi`, `pydantic`).
+4. First-party imports, grouped by package: `app.*` then `db.*`, alphabetized within each group (enforced by ruff's `I` rule).
 
-Example (`backend/app/market/simulator.py`):
+Example (`backend/app/main.py`):
 ```python
 from __future__ import annotations
 
 import asyncio
 import logging
-import math
-import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
-import numpy as np
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
-from .cache import PriceCache
-from .interface import MarketDataSource
-from .seed_prices import (
-    CORRELATION_GROUPS,
-    CROSS_GROUP_CORR,
-    DEFAULT_PARAMS,
-    ...
-)
+from app.api.chat import router as chat_router
+...
+from db import get_connection, get_watchlist, init_db, insert_portfolio_snapshot
 ```
 
-**Path Aliases:**
-- None — package is imported as `app.market.<module>` (installed via `hatchling`, `packages = ["app"]` in `pyproject.toml`). Tests import from `app.market.cache`, `app.market.factory`, etc.
+**Frontend:**
+1. External packages (`react`, `vitest`, `@testing-library/*`).
+2. Internal absolute imports via `@/` alias, typically types before implementation.
+3. Relative sibling imports (`./ChatMessageBubble`, `./types`) last.
 
-**Package public API:**
-- Each subpackage's `__init__.py` defines an explicit `__all__` and re-exports the public surface, with a module docstring listing "Public API" (`backend/app/market/__init__.py`). Internal modules (e.g., direct access to `GBMSimulator`) are not re-exported — only the classes/functions meant for external use.
+Example (`frontend/src/components/chat/ChatPanel.tsx`):
+```typescript
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError } from "@/lib/api";
+import type { ChatResponse } from "@/types/api";
+import { ChatMessageBubble } from "./ChatMessageBubble";
+import type { ChatMessage } from "./types";
+```
 
 ## Error Handling
 
-**Patterns:**
-- Background async loops (`_run_loop` in `simulator.py`, `_poll_loop`/`_poll_once` in `massive_client.py`) wrap their work in broad `try/except Exception` blocks, log via `logger.exception(...)` or `logger.error(...)`, and continue the loop rather than crashing the task — resilience is prioritized over fail-fast for long-running background tasks.
-- Narrow, specific exceptions are caught when parsing external data: `except (AttributeError, TypeError) as e` when reading fields off a Massive API snapshot (`backend/app/market/massive_client.py:110`), logged as a warning and the individual record is skipped rather than aborting the whole batch.
-- `asyncio.CancelledError` is caught explicitly and swallowed when awaiting a cancelled task during shutdown (`stop()` methods in both `SimulatorDataSource` and `MassiveDataSource`).
-- No custom exception hierarchy exists yet in the codebase — all error handling uses built-in exception types.
-- Defensive `is None` / falsy guards are preferred over exceptions for expected "not found" conditions — e.g., `PriceCache.get()` returns `None` rather than raising, and callers check before use (`price = self._sim.get_price(ticker); if price is not None: ...`).
+**Backend:**
+- Business-rule violations raise a domain-specific exception (`TradeError(ValueError)` in `app/services/portfolio.py`), carrying a human-readable message meant to be surfaced verbatim to the end user/chat UI — not a generic message plus a separate error code.
+- Route handlers translate domain exceptions to HTTP status codes at the boundary (e.g. `TradeError` → `HTTPException(400, ...)`); business-logic modules (`app/services/*`) never import FastAPI or raise `HTTPException` directly, keeping them importable/testable without a running app (see `backend/CLAUDE.md`'s note that `execute_trade` must be directly callable by the LLM chat engine).
+- External/network failures (LLM calls) are wrapped in a custom error type (`LLMResponseError`) at the client boundary (`app/llm/client.py`) rather than letting raw provider exceptions propagate; callers (`app/api/chat.py`) catch this one type and degrade gracefully — the `/api/chat` endpoint **never returns 5xx** for an LLM failure, it returns 200 with a canned fallback message (see `backend/CLAUDE.md` "Request / response shape").
+- Background tasks (`_snapshot_loop` in `app/main.py`) catch broad `Exception`, log via `logger.exception(...)`, and continue the loop — a single failed iteration must not kill a long-running background task.
+- Multi-step DB writes that must be atomic are wrapped in `with conn:` (sqlite3's transaction context manager) so they commit or roll back as a unit — see `execute_trade`'s single `with conn:` block covering position, cash, trade log, and snapshot.
 
-## Logging
-
-**Framework:** Standard library `logging`, one `logger = logging.getLogger(__name__)` per module (top of file, after imports).
-
-**Patterns:**
-- `logger.info(...)` for lifecycle events (source started/stopped, ticker added/removed, SSE client connect/disconnect) — uses %-style lazy formatting, not f-strings: `logger.info("Simulator started with %d tickers", len(tickers))`
-- `logger.debug(...)` for high-frequency/low-value diagnostic detail (random simulated events, per-poll success counts)
-- `logger.warning(...)` for recoverable per-item failures (malformed snapshot skipped)
-- `logger.exception(...)` inside `except` blocks when the full traceback is useful (unexpected simulator step failure); `logger.error(...)` when the exception is expected/anticipated (Massive API/network failures) and a traceback isn't necessary
-- No print statements in library code (`market_data_demo.py` at `backend/` root is a standalone Rich-based terminal demo script and uses `rich` output there, not `logging` — it is explicitly a demo/dev tool, not part of `app/`)
+**Frontend:**
+- All API-calling hooks (`useWatchlist`, presumably the missing `@/lib/api` module too) wrap calls in `try/catch`, distinguish a typed `ApiError` from generic failures via `instanceof`, and store a separate `error`/`actionError` string in state rather than throwing across component boundaries. Pattern:
+```typescript
+try {
+  const item = await api.addWatchlistTicker(normalized);
+  ...
+} catch (err) {
+  setActionError(err instanceof ApiError ? err.message : "Couldn't add that ticker.");
+  return false;
+}
+```
+- Components never crash on unexpected/malformed API response shapes — defensive extraction with `Array.isArray(...)` guards (see `ChatPanel.tsx`'s `actionsFromResponse`) so a backend contract drift degrades to "just show the message" instead of throwing.
+- SSE parse failures are silently swallowed (`PriceStreamContext.tsx`'s `onmessage`: `try { payload = JSON.parse(event.data) } catch { return; }`) — a single malformed frame is dropped, not treated as a connection failure.
 
 ## Comments
 
-**When to Comment:**
-- Every public class and method has a docstring — including one-line docstrings for simple accessors
-- Non-obvious math/algorithms get inline comments explaining formulas and constants, e.g. the GBM formula and the trading-year-to-seconds conversion in `simulator.py:32-48`, or the "why" behind rate-limit intervals in `massive_client.py:23-26`
-- Comments explain *why*, not *what*, when the code isn't self-evident — e.g. `# The Massive RESTClient is synchronous — run in a thread to avoid blocking the event loop.` (`backend/app/market/massive_client.py:95-96`)
-- Section-dividing comments used to group related methods within a class: `# --- Public API ---` / `# --- Internals ---` (`backend/app/market/simulator.py:72,144`), `# --- Internal ---` (`backend/app/market/massive_client.py:81`)
-
-**Docstrings:**
-- Triple-quoted `"""..."""` docstrings on modules, classes, and all public methods
-- Module docstrings are a single line describing the file's purpose: `"""Thread-safe in-memory price cache."""`
-- Class docstrings often include a short "lifecycle" or usage example in a fenced/indented code block (`backend/app/market/interface.py:15-23`)
-- Method docstrings: one-line summary, followed by an optional blank-line-separated paragraph of detail/caveats (e.g. `PriceCache.update` explains first-update behavior)
-- No formal JSDoc/Sphinx-style `:param:`/`:returns:` tags used — plain prose docstrings only
+- Both backend and frontend favor **rationale comments** over restating code: explain *why* a non-obvious choice was made (a workaround, a perf constraint, a design tradeoff), not what the next line does. Example (`PriceStreamContext.tsx`):
+```typescript
+// Build a fresh array each tick rather than mutating in place --
+// this array is handed by reference straight into Recharts' `data`
+// prop (MainChart, Sparkline), and mutating a live chart data array
+// in place is asking for trouble (observed: it goes non-extensible
+// after ~264 pushes and `.push()` starts throwing).
+```
+- Backend module/function docstrings routinely cross-reference `PLAN.md` sections and `backend/CLAUDE.md` for shared context (e.g. `"per PLAN.md 7, snapshots also happen immediately after every trade"`). Follow this pattern for new backend code — cite the plan section driving a design decision.
+- No JSDoc block-comment convention on the frontend; inline `/** ... */` doc comments are used sparingly on exported types/functions to explain intent (`FlashState.token`'s doc comment in `usePriceFlash.ts`).
 
 ## Function Design
 
-**Size:** Small and single-purpose. The largest function (`GBMSimulator.step`, the documented "hot path") is ~45 lines; most methods are 5-15 lines.
+**Backend:** Business-logic functions take an open `sqlite3.Connection` (or `PriceCache`) as an explicit first argument rather than reaching for module-level globals or FastAPI dependency injection — this keeps `app/services/*` importable and testable independent of FastAPI (see `backend/CLAUDE.md` module-layout table). Route handlers stay thin: open a connection, delegate to a service function, shape the response, done — no business logic in `app/api/*.py`.
 
-**Parameters:**
-- Constructors take explicit, named parameters with sensible defaults rather than config objects — e.g. `SimulatorDataSource(price_cache, update_interval=0.5, event_probability=0.001)`
-- Optional parameters use `| None` unions with `None` defaults, resolved inside the function body (`timestamp: float | None = None`, then `ts = timestamp or time.time()`)
-
-**Return Values:**
-- Prefer returning `None` / empty collections over raising for "nothing found" cases (`PriceCache.get_price` returns `float | None`; `get_all()` returns `dict[str, PriceUpdate]`, empty when cache is empty)
-- Methods that mutate and produce a result return the result (`PriceCache.update(...)` returns the created `PriceUpdate`) so callers don't need a follow-up lookup
+**Frontend:** Hooks encapsulate one piece of server/derived state each (`useWatchlist`, `usePortfolio`, `usePriceFlash`) and return a small, explicit result object (not a raw context value) — e.g. `{ tickers, loading, error, addTicker, removeTicker, refresh, actionError }`. Presentational components favor **prop injection over internal hook calls** for testability: `WatchlistPanel` takes `watchlist: ReturnType<typeof useWatchlist>` as a prop rather than calling `useWatchlist()` itself, so tests can pass a fully-controlled fake object without mocking modules (see `WatchlistPanel.test.tsx`'s `makeWatchlist()` helper).
 
 ## Module Design
 
-**Exports:**
-- Explicit `__all__` list per package `__init__.py`, matching exactly what's documented in the module docstring's "Public API" section (`backend/app/market/__init__.py`)
+- **Backend:** Package `__init__.py` files act as curated public-API re-export points — `app/market/__init__.py` re-exports `PriceCache`, `PriceUpdate`, `MarketDataSource`, `create_market_data_source`, `create_stream_router`; `app/services/__init__.py` re-exports the service-layer public functions; `db/__init__.py` re-exports `get_connection`, `init_db`, `DEFAULT_DB_PATH`, and all `db.crud` functions. Import from the package root (`from app.market import PriceCache`), not the submodule directly (`from app.market.cache import PriceCache`), matching what `backend/CLAUDE.md` documents as the intended import surface.
+- **Frontend:** No barrel (`index.ts`) files observed — components/hooks are imported directly by file path via the `@/` alias. `frontend/src/types/api.ts` is a single flat file mirroring the entire backend API contract (deliberately, per its own header comment: "kept in one file since the surface is small and it's useful to see the whole contract at a glance").
+- **Cross-cutting contract discipline:** the frontend's `types/api.ts` explicitly cites `backend/CLAUDE.md` in comments as the source of truth for response shapes (e.g. the `ChatResponse` type's comment block). When backend response shapes change, `backend/CLAUDE.md` and `frontend/src/types/api.ts` must be updated together.
 
-**Factory pattern:**
-- External integrations are chosen via a factory function reading environment variables at call time, not at import time — `create_market_data_source(price_cache)` in `backend/app/market/factory.py` inspects `os.environ.get("MASSIVE_API_KEY", ...)` inside the function body, keeping the decision testable via `unittest.mock.patch.dict(os.environ, ...)`
+## Known Gap Affecting Conventions
 
-**Dependency injection over globals:**
-- Shared mutable state (`PriceCache`) is constructed once and passed explicitly into constructors/factories (`create_stream_router(price_cache)`, `SimulatorDataSource(price_cache=cache)`) rather than accessed as a module-level singleton — enables isolated, parallel test instances
-
-**Abstract base classes:**
-- `abc.ABC` + `@abstractmethod` used to define the `MarketDataSource` contract (`backend/app/market/interface.py`); concrete sources (`SimulatorDataSource`, `MassiveDataSource`) implement every abstract method, keeping downstream code (SSE streaming, factory) agnostic to which source is active
+`frontend/src/hooks/useWatchlist.ts`, `frontend/src/components/chat/ChatPanel.tsx`, and their tests all import from `@/lib/api` (expected at `frontend/src/lib/api.ts`), but no `frontend/src/lib/` directory exists in the current tree (confirmed via `git ls-tree -r HEAD`, and via `git log --all -- frontend/src/lib/api.ts`, which shows the file existed on a prior branch). This module — expected to export `api` (a typed REST client) and `ApiError` — needs to be recreated before the frontend will build or before any test that imports the real module (not `vi.mock`-ed) will pass. See `TESTING.md` "Known Gaps" for the testing impact.
 
 ---
 
