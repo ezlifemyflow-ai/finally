@@ -1,0 +1,85 @@
+# FinAlly Hardening
+
+## What This Is
+
+FinAlly is an AI-powered trading workstation — a Bloomberg-terminal-style app with live simulated market data, a virtual portfolio, and an AI chat assistant that can analyze positions and execute trades on the user's behalf. It's the capstone project for an agentic AI coding course, built entirely by coding agents (Next.js static export + FastAPI + SQLite, single Docker container). The full v1 feature set from `planning/PLAN.md` is already implemented and merged into this branch. This milestone is not about building new features — it's about verifying and hardening what's already built before calling it done.
+
+## Core Value
+
+The app already runs end-to-end locally (live prices, trading, AI chat, visualizations). The one thing that must be true at the end of this milestone: it's demonstrably solid — tests green, repo clean, no known data-correctness footguns left unaddressed — not "mostly working."
+
+## Requirements
+
+### Validated
+
+<!-- Already implemented and test-covered as of the agent-teams merge (commit 20c7e61) + lib fix (commit e17f9dc). -->
+
+- ✓ Live market data simulator (GBM, correlated moves, SSE streaming) — `backend/app/market/`, 192 backend tests passing
+- ✓ Portfolio trading (buy/sell, cash balance, positions, P&L) — `backend/app/services/portfolio.py`, `backend/app/api/portfolio.py`
+- ✓ Watchlist CRUD — `backend/app/services/watchlist.py`, `backend/app/api/watchlist.py`
+- ✓ AI chat assistant with auto-executed trades/watchlist changes — `backend/app/llm/`, `backend/app/api/chat.py`
+- ✓ Terminal frontend UI (watchlist, main chart, portfolio heatmap, P&L chart, positions table, chat panel, trade bar) — `frontend/src/components/`
+- ✓ Docker packaging (Dockerfile, docker-compose.yml, scripts/)
+- ✓ E2E test suite (Playwright, 7 spec files covering fresh-start through SSE resilience) — `test/`
+
+### Active
+
+<!-- This hardening milestone. -->
+
+- [ ] Frontend unit test coverage for currently-untested components/hooks (13 of 18 components have no test file: `MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`)
+- [ ] Repo hygiene: untrack `test/node_modules/` (18MB, 64 files, already gitignored going forward) and `db/finally.db` (committed SQLite binary)
+- [ ] Resolve the two-DB-connection-entry-point footgun (`db.get_connection()` vs `app.db_utils.open_conn()`) so the correct usage pattern is harder to violate by accident
+- [ ] Add guardrails for unbounded append-only table growth (`trades`, `portfolio_snapshots`, `chat_messages`) and add a watchlist size cap
+- [ ] Verify the Docker build/run flow end-to-end (`docker build`, `docker run`, start/stop scripts, `.env` flow) actually works as PLAN.md documents
+- [ ] Fix the stale doc comment in `backend/CLAUDE.md` (claims static frontend serving isn't wired up; it already is)
+- [ ] Keep the full test suite green (backend 192/192, frontend 17/17+) through all of the above
+
+### Out of Scope
+
+- Multi-user auth / login — explicit PLAN.md design choice ("no login, no signup"); stays single-user
+- Real deployment beyond localhost (AWS App Runner, Render, etc.) — confirmed: this stays a local, course-completion project
+- New product features beyond PLAN.md v1 (multi-user, real broker data beyond the existing Massive/simulator toggle, mobile, notifications) — explicitly chosen over "harden & verify" in initial scoping
+- Rate limiting / production-grade auth hardening on `/api/chat` — deferred since the app is not going beyond localhost; acceptable per PLAN.md's stated single-user design
+
+## Context
+
+- Capstone project for an agentic AI coding course; built entirely by coding agents (see root `CLAUDE.md`)
+- The market-data subsystem was built and hardened first; summarized in `planning/MARKET_DATA_SUMMARY.md`
+- A full-stack implementation of the entire PLAN.md spec existed on a separate branch (`agent-teams`), diverged from the point this GSD project's branch (`finally-gsd`) started from. Merged into `finally-gsd` as the first action of this initialization (commit `20c7e61`) — clean merge, one trivial `.claude/settings.json` conflict.
+- Post-merge codebase audit found and fixed one build-breaking bug: `frontend/src/lib/{api,format,colors}.ts` had been silently excluded from every commit by an unscoped Python-template `.gitignore` rule (`lib/`, `lib64/`). Reconstructed from the backend API contracts (`backend/app/schemas.py`, `backend/app/api/*.py`) and existing frontend usage/tests; verified via `tsc --noEmit`, `vitest` (17/17 passing), and `next build` (commit `e17f9dc`). The same gitignore bug had also been silently dropping `.claude/get-shit-done/bin/lib/` (GSD tooling source), recovered in the same fix.
+- Full codebase map exists at `.planning/codebase/` (STACK, ARCHITECTURE, STRUCTURE, CONVENTIONS, TESTING, INTEGRATIONS, CONCERNS — refreshed post-merge). `CONCERNS.md` is the primary source for the Active requirements above.
+
+## Constraints
+
+- **Tech stack**: Locked — Next.js static export + FastAPI (uv) + SQLite, single Docker container on port 8000. Already built; this milestone works within it, not around it.
+- **Scope**: Single-user, localhost-only — no auth, no multi-tenancy. Deliberate per PLAN.md and confirmed by the user for this milestone.
+- **Testing**: `LLM_MOCK=true` for deterministic E2E/chat tests; the real LLM network path is intentionally excluded from the automated suite (hand-verified instead) due to cost/nondeterminism.
+
+## Key Decisions
+
+| Decision | Rationale | Outcome |
+|----------|-----------|---------|
+| Merge `agent-teams` into `finally-gsd` before mapping/planning | `agent-teams` had a full, clean implementation of PLAN.md that `finally-gsd` lacked; rebuilding from scratch would duplicate completed work | ✓ Good — clean merge, one trivial conflict |
+| Reconstruct `frontend/src/lib/*` immediately rather than defer to roadmap | Missing files blocked `next build` entirely; the fix was mechanical (derivable from backend contracts + existing tests), not a design decision | ✓ Good — verified via tsc, vitest (17/17), and `next build` |
+| Scope this milestone to localhost-only hardening, no auth/deployment work | User confirmed this stays a local course-completion project, not a production deployment | — Pending |
+| Prioritize frontend test coverage, repo hygiene, DB footguns, and Docker verification | User selected all four gap categories from the codebase audit (`CONCERNS.md`) as priorities, aiming for a "green CI-equivalent bar" | — Pending |
+
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd:complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
+---
+*Last updated: 2026-07-28 after initialization*
