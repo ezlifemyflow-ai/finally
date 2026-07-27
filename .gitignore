@@ -205,3 +205,13 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# FinAlly runtime SQLite database (PLAN.md section 7/11) -- the db/
+# directory itself is tracked (via db/.gitkeep) as the Docker volume
+# mount point, but the generated database file and its WAL sidecars
+# are not.
+/db/*.db
+/db/*.db-journal
+/db/*.db-wal
+/db/*.db-shm
+!/db/.gitkeep

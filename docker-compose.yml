@@ -1,0 +1,24 @@
+# Convenience wrapper around `docker build` / `docker run` (PLAN.md section 11).
+# Not required — scripts/start_*.sh|ps1 use the Docker CLI directly — but
+# handy for `docker compose up` during local development.
+services:
+  finally:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: finally
+    container_name: finally
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # Maps to the repo-root db/ directory so `db/finally.db` persists
+      # across container restarts/rebuilds. Matches the path
+      # backend/db/connection.py resolves to by default inside the
+      # container (/app/db/finally.db).
+      - finally-data:/app/db
+    restart: unless-stopped
+
+volumes:
+  finally-data:

@@ -4,6 +4,10 @@
     "context7@claude-plugins-official": true,
     "playwright@claude-plugins-official": true
   },
+  "env": {
+    "CLAUDE_CODE_EXPERIEMENTAL_AGENT_TEAMS": "1"
+  },
+  "teammateMode": "in-process",
   "hooks": {
     "SessionStart": [
       {

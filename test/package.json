@@ -1,0 +1,14 @@
+{
+  "name": "finally-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright E2E suite for FinAlly, run against the real built Docker container (PLAN.md section 12). Isolated from frontend/'s package.json -- this is test tooling, not app code.",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0"
+  }
+}

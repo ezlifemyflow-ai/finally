@@ -44,12 +44,181 @@ router = create_stream_router(price_cache)  # Returns FastAPI APIRouter
 
 Default tickers: AAPL, GOOGL, MSFT, AMZN, TSLA, NVDA, META, JPM, V, NFLX. Seed prices and per-ticker volatility/drift params are in `app/market/seed_prices.py`.
 
+## Database API
+
+The SQLite persistence layer lives in `db/`. Use these imports:
+
+```python
+from db import get_connection, init_db, DEFAULT_DB_PATH
+```
+
+### Connecting
+
+- **`get_connection(path=None) -> sqlite3.Connection`** — The single entry point for DB access. Lazily creates the schema and seeds default data if needed, so it's always safe to call, including repeatedly (e.g., once per request, or many times in tests against fresh temp paths). `path` is a filesystem path, `":memory:"` for an ephemeral DB, or `None` for the default location (`<repo_root>/db/finally.db`, exposed as `DEFAULT_DB_PATH`). Returned connections have `row_factory = sqlite3.Row` (dict-like column access, e.g. `row["ticker"]`).
+- **`init_db(path=None) -> None`** — Thin convenience wrapper around `get_connection()` for an explicit, fail-fast call at FastAPI startup. Not required for correctness — `get_connection()` self-initializes regardless — but useful for a clear startup step.
+
+Write helpers below execute their statement but do **not** commit, so callers can group multiple writes (e.g., insert a trade + upsert a position + record a snapshot) into one atomic transaction via `conn.commit()` or `with conn:`.
+
+### CRUD Helpers (`db.crud`, re-exported from `db`)
+
+All take an open connection as the first arg and an optional `user_id="default"`.
+
+| Domain | Functions |
+|---|---|
+| Profile | `get_cash_balance(conn)`, `update_cash_balance(conn, cash_balance)` |
+| Watchlist | `get_watchlist(conn)`, `add_watchlist_ticker(conn, ticker)` (no-op if already present), `remove_watchlist_ticker(conn, ticker)` |
+| Positions | `get_positions(conn)`, `get_position(conn, ticker)`, `upsert_position(conn, ticker, quantity, avg_cost)`, `delete_position(conn, ticker)` |
+| Trades | `insert_trade(conn, ticker, side, quantity, price) -> id`, `get_trades(conn, limit=None)` (most recent first) |
+| Snapshots | `insert_portfolio_snapshot(conn, total_value) -> id`, `get_portfolio_snapshots(conn, limit=None)` (oldest first, for charting) |
+| Chat | `insert_chat_message(conn, role, content, actions=None) -> id` (actions JSON-serialized), `get_recent_chat_messages(conn, limit=20)` (oldest first, actions deserialized) |
+
+These are thin data-access only — no business logic (trade validation, P&L math, portfolio valuation) lives here; that belongs in the API route layer.
+
+### Schema
+
+Six tables, all with a `user_id` column defaulting to `"default"` (single-user now, multi-user-ready): `users_profile`, `watchlist`, `positions`, `trades` (append-only), `portfolio_snapshots`, `chat_messages`. Full definitions in `db/schema.sql`. Default seed: one profile with `cash_balance=10000.0`, and the 10-ticker default watchlist (same tickers as `app/market/seed_prices.py`).
+
+## API Layer (`app/main.py`, `app/api/`, `app/services/`)
+
+### Running the server locally
+
+```bash
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+This serves `/api/health`, `/api/portfolio*`, `/api/watchlist*`, and
+`/api/stream/prices` (SSE). It reads/creates `db/finally.db` at the repo
+root on first request (via `init_db()` in the FastAPI lifespan) and picks
+the simulator or Massive market data source based on `MASSIVE_API_KEY`,
+same as documented above. Static frontend serving is **not** wired yet --
+see the `# TODO` in `app/main.py`; mount `frontend/out/` there once it
+exists, *after* the `/api/*` routers so it doesn't shadow them.
+
+### Module layout
+
+| Module | Responsibility |
+|---|---|
+| `app/main.py` | `create_app()` factory + lifespan (DB init, market data source start/stop, periodic 30s portfolio-snapshot background task), router registration |
+| `app/schemas.py` | Pydantic request/response models (ticker validation/normalization, `TradeSide` enum, etc.) |
+| `app/services/portfolio.py` | **Business logic**: `execute_trade()` (validation + atomic buy/sell execution incl. weighted-average cost) and `get_portfolio_state()` (valuation, unrealized P&L). Raises `TradeError` (human-readable message) on invalid trades. No FastAPI dependency -- plain `sqlite3.Connection` + `PriceCache` in, dict out. This is the function the LLM chat engineer should import directly to execute trades from chat. |
+| `app/services/watchlist.py` | **Business logic**: `add_ticker_to_watchlist()` / `remove_ticker_from_watchlist()` (DB write + tell the `MarketDataSource`, both required) and `get_watchlist_with_prices()`. These are `async def` because `MarketDataSource.add_ticker`/`remove_ticker` are async. Import these directly for chat-driven watchlist changes too. |
+| `app/api/portfolio.py`, `app/api/watchlist.py`, `app/api/health.py` | Thin FastAPI route handlers that open a DB connection, delegate to `app/services`, translate `TradeError` → HTTP 400, and shape the response via `app/schemas.py`. |
+| `app/deps.py`, `app/db_utils.py` | Request-scoped DB connection helper (see below). |
+
+### DB-connection convention -- important gotcha
+
+Route handlers do **not** call `db.get_connection()` directly, and
+**don't** keep one long-lived shared connection either. Instead:
+
+- `app.main`'s lifespan calls `init_db(db_path)` **once** at startup (schema + seed).
+- Every request opens its own short-lived connection via `app.deps.db_conn(request)` (a context manager), which calls `app.db_utils.open_conn()` -- a **plain** `sqlite3.connect()` wrapper (row factory + pragmas only), and closes it when the request is done.
+- The periodic snapshot background task in `app.main` does the same via `open_conn()` directly.
+
+**Why not just call `db.get_connection()` on every request** (as the
+"cheap, safe, short-lived connection" guidance might first suggest): its
+seeding step (`db/seed.py`) re-inserts any of the 10 default watchlist
+tickers that are missing, using `INSERT OR IGNORE` keyed on
+`UNIQUE(user_id, ticker)`. That's correctly idempotent for a fresh DB,
+but once a user *deletes* a default ticker, the constraint that made the
+insert a no-op is gone -- so the **next** `get_connection()` call
+(the next API request, or the next snapshot tick) silently resurrects
+it. Routing all post-startup connections through `open_conn()` instead
+(schema/seed already done once by `init_db()`) avoids this entirely.
+`open_conn()` deliberately raises if given `":memory:"` for the same
+reason `:memory:` DBs don't survive across separate connections --
+use a real temp-file path in tests (see `tests/api/conftest.py`).
+
+Route handlers that do no `await`-requiring work (all of `app/api/portfolio.py`) are plain `def` -- Starlette threadpools sync route functions automatically, which is the simplest way to run blocking sqlite3 code without explicit `run_in_threadpool` calls. Routes that must `await MarketDataSource.add_ticker()/remove_ticker()` (`app/api/watchlist.py`'s POST/DELETE) are `async def`; their DB calls are still plain sync sqlite3 calls, executed inline (no `run_in_threadpool`) since a local sqlite3 call against this small DB is fast enough not to meaningfully block the event loop, consistent with the rest of this project's scale.
+
+### Testing conventions for this layer
+
+- `tests/services/` -- unit tests against `app/services` directly (no FastAPI), using a seeded temp-file DB (`tests/services/conftest.py`'s `conn` fixture) and a bare `PriceCache()` the test populates with known prices.
+- `tests/api/` -- route-level tests via FastAPI's `TestClient` (`tests/api/conftest.py`), each with its own temp-file DB and a `FakeMarketDataSource` (defined in `tests/conftest.py`, reused by both) that seeds the cache with fixed, known prices instead of the randomized GBM simulator -- so trade/valuation assertions can be exact.
+- Never point tests at the real `db/finally.db`, and never share a DB across tests.
+
+## LLM / Chat API
+
+`POST /api/chat` (`app/api/chat.py`) is the AI assistant endpoint. Per
+PLAN.md 9, the LLM is LiteLLM -> OpenRouter -> Cerebras, model
+`openrouter/openai/gpt-oss-120b`, using LiteLLM's structured-output
+`response_format=` with a Pydantic model (see the `cerebras-inference`
+skill for the call shape).
+
+### Module layout
+
+| Module | Responsibility |
+|---|---|
+| `app/api/chat.py` | The route: loads context, persists the user turn, calls the LLM (real or mock), auto-executes every trade/watchlist action in the reply, persists the assistant turn, returns the result. |
+| `app/llm/schemas.py` | `ChatLLMResponse` / `TradeAction` / `WatchlistAction` -- the structured-output schema the *model* must produce. Deliberately loose on ticker validation (see its docstring) so one hallucinated ticker doesn't invalidate the whole response. |
+| `app/llm/prompts.py` | `SYSTEM_PROMPT` (the "FinAlly" system prompt) and `build_messages()`, which assembles system + portfolio/watchlist context + chat history + the new user message into the LiteLLM `messages` list. |
+| `app/llm/client.py` | `call_llm(messages) -> ChatLLMResponse`, the real network call. Raises `LLMResponseError` on provider failure or an unparseable/non-conforming response. **Never called un-mocked in tests.** |
+| `app/llm/mock.py` | `build_mock_response(message, portfolio, watchlist) -> ChatLLMResponse` -- the deterministic `LLM_MOCK=true` responder. Full behavior contract is in its module docstring (read this before writing E2E assertions). |
+| `app/schemas.py` | `ChatRequest`, `ChatResponse`, `ChatTradeResult`, `ChatWatchlistResult` -- the HTTP contract (distinct from `app/llm/schemas.py`, which is what we ask the model for). |
+
+### Request / response shape
+
+```
+POST /api/chat
+{"message": "buy 10 shares of AAPL"}
+
+200 OK
+{
+  "message": "Buying 10 shares of AAPL for you.",
+  "trades": [
+    {"ticker": "AAPL", "side": "buy", "quantity": 10, "price": 190.5, "status": "executed", "error": null}
+  ],
+  "watchlist_changes": [
+    {"ticker": "PYPL", "action": "add", "status": "executed", "error": null}
+  ]
+}
+```
+
+- `message` (empty request body field) is required, 1-4000 chars -- a blank/missing message is a 422.
+- Every `trades[]` / `watchlist_changes[]` entry has `status: "executed" | "failed"`; failed entries have `price: null` and a human-readable `error` (e.g. `TradeError`'s message, or a ticker-normalization `ValueError`). A failed action never raises/aborts the request -- the rest of the actions and the assistant `message` still come back.
+- If the LLM call fails outright or returns output that doesn't parse/validate against `app/llm/schemas.ChatLLMResponse`, the endpoint still returns `200` with a canned `message` ("Sorry, I had trouble understanding the response from the AI model...") and empty `trades`/`watchlist_changes` -- it never 500s. Both chat turns (user + this fallback assistant reply) are still persisted, with `actions={"error": "llm_response_error"}` on the assistant row, so history isn't silently missing a turn.
+- Every call persists exactly two `chat_messages` rows: the user's message (`actions=null`) and the assistant's reply, with `actions = {"trades_executed": [...], "trades_failed": [...], "watchlist_changes_executed": [...], "watchlist_changes_failed": [...]}` (each a list of the same shape as the `ChatTradeResult`/`ChatWatchlistResult` dicts above) -- enough detail for a UI to render "bought 10 AAPL @ $190.50" inline from history alone.
+
+### `LLM_MOCK=true` exact behavior
+
+Set `LLM_MOCK=true` in the environment to skip the real OpenRouter/Cerebras
+call entirely (`app/llm/mock.py` handles it instead) -- deterministic,
+free, no API key needed, and still exercises the *real* trade execution /
+watchlist / DB code path (only the "what would the LLM decide" part is
+mocked). Full rules (also in `app/llm/mock.py`'s docstring):
+
+1. Scan the message for a ticker: first, any all-caps 2-5 letter token in
+   the original message (e.g. "buy AAPL"); if none, fall back to any
+   token that case-insensitively matches a ticker currently on the
+   watchlist (e.g. "buy aapl" matches if AAPL is watched). No match ->
+   no trade/watchlist action (see point 5).
+2. Ticker found + message contains `"buy"` -> mock a **buy** of 5 shares.
+3. Else ticker found + contains `"sell"` -> mock a **sell** of 5 shares
+   (if the user doesn't hold 5+ shares, this still executes the same
+   `execute_trade` path and comes back as a `TradeError`-driven `failed`
+   result -- useful for testing that path under mock mode too).
+4. Else ticker found + contains `"remove"`/`"unwatch"` -> **remove** from
+   watchlist.
+5. Else ticker found + contains `"watch"` -> **add** to watchlist.
+6. Otherwise -> a canned `"[mock] ..."` analytical message built from the
+   *real* portfolio context (cash, total value, position count, best
+   performer) passed into `build_mock_response`, with empty
+   `trades`/`watchlist_changes`.
+
+Every mock message is prefixed `"[mock]"`.
+
+### Testing conventions for this layer
+
+- `tests/llm/test_client.py` -- unit tests for `call_llm`'s structured-output parsing and error handling, with `litellm.completion` monkeypatched (`monkeypatch.setattr("app.llm.client.completion", ...)`). Never calls the network.
+- `tests/llm/test_mock.py` -- unit tests for `build_mock_response`'s ticker-detection and action rules.
+- `tests/api/test_chat.py` -- route-level tests via `TestClient` (reusing `tests/api/conftest.py`'s `client`/`db_path` fixtures and `KNOWN_PRICES`). One class runs with `LLM_MOCK=true` (`monkeypatch.setenv`); another leaves it unset and monkeypatches `app.api.chat.call_llm` directly to feed specific `ChatLLMResponse` objects (or raise `LLMResponseError`) without touching the network -- covers valid structured responses, per-trade validation failures, partial-failure handling, watchlist changes, invalid-ticker-from-LLM, malformed-response fallback, and chat-history persistence (both turns, `actions` populated).
+- A real, un-mocked call to OpenRouter/Cerebras was smoke-tested by hand once during development (not part of the suite) -- confirmed real trade-suggestion and watchlist-change responses parse correctly end-to-end.
+
 ## Running Tests
 
 ```bash
 uv run --extra dev pytest -v              # All tests
 uv run --extra dev pytest --cov=app       # With coverage
-uv run --extra dev ruff check app/ tests/ # Lint
+uv run --extra dev ruff check app/ db/ tests/ # Lint
 ```
 
 ## Demo
