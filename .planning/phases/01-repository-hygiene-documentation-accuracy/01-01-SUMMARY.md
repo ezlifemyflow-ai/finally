@@ -131,6 +131,15 @@ None — no external service configuration required.
 - **Note for the Docker-verification phase:** `db/finally.db` is now untracked, so a fresh clone starts with no database file. This is the intended PLAN.md section 7 behavior (lazy init + seed on first request) and should be explicitly exercised there.
 - **Residual, accepted:** prior commits still contain `db/finally.db`. History rewriting is out of scope for this milestone; the file holds only simulated portfolio data with no credentials or PII.
 
+## Self-Check: PASSED
+
+- `backend/CLAUDE.md` exists and contains the corrected prose — FOUND
+- `.planning/phases/01-repository-hygiene-documentation-accuracy/01-01-SUMMARY.md` exists — FOUND
+- Commit `ec6c2da` (hygiene changes) exists in `git log` — FOUND
+- Commit `8b50042` (SUMMARY) exists in `git log` — FOUND
+- `test/node_modules/` and `db/finally.db` present on disk, absent from `git ls-files` — CONFIRMED
+- `.planning/STATE.md` and `.planning/ROADMAP.md` unmodified (orchestrator-owned) — CONFIRMED
+
 ---
 *Phase: 01-repository-hygiene-documentation-accuracy*
 *Completed: 2026-07-29*
