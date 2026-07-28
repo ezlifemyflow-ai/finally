@@ -25,9 +25,9 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 ### Repository Hygiene
 
-- [ ] **HYG-01**: `test/node_modules/` is removed from git tracking (already gitignored going forward; no functional change)
-- [ ] **HYG-02**: `db/finally.db` is removed from git tracking (a runtime SQLite file, not source)
-- [ ] **HYG-03**: `backend/CLAUDE.md`'s stale claim that static frontend serving "is not wired yet" is corrected to match `backend/app/main.py`
+- [x] **HYG-01**: `test/node_modules/` is removed from git tracking (already gitignored going forward; no functional change)
+- [x] **HYG-02**: `db/finally.db` is removed from git tracking (a runtime SQLite file, not source)
+- [x] **HYG-03**: `backend/CLAUDE.md`'s stale claim that static frontend serving "is not wired yet" is corrected to match `backend/app/main.py`
 
 ### Data Integrity
 
@@ -74,9 +74,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | TEST-11 | Phase 3 | Pending |
 | TEST-12 | Phase 3 | Pending |
 | TEST-13 | Phase 3 | Pending |
-| HYG-01 | Phase 1 | Pending |
-| HYG-02 | Phase 1 | Pending |
-| HYG-03 | Phase 1 | Pending |
+| HYG-01 | Phase 1 | Complete |
+| HYG-02 | Phase 1 | Complete |
+| HYG-03 | Phase 1 | Complete |
 | DATA-01 | Phase 2 | Pending |
 | DATA-02 | Phase 2 | Pending |
 | DATA-03 | Phase 2 | Pending |
