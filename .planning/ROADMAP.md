@@ -28,7 +28,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. `git ls-files` no longer lists `db/finally.db` (the runtime SQLite file remains on disk and functional; only its git tracking is removed)
   3. `backend/CLAUDE.md`'s API Layer section accurately states that the built static export is served by `app/main.py`, with no stale claim that it "is not wired yet"
   4. Existing backend and frontend test suites still pass unaffected by these hygiene-only changes
-**Plans**: TBD
+**Plans**: 1 plan
+
+Plans:
+- [ ] 01-01-PLAN.md — Untrack test/node_modules/ and db/finally.db, correct the stale static-serving claim in backend/CLAUDE.md, and confirm both test suites still pass
 
 ### Phase 2: Data Integrity Hardening
 **Goal**: The two-DB-connection-entry-point footgun, unbounded append-only table growth, and unbounded watchlist size no longer carry latent data-correctness or scaling risk.
@@ -71,7 +74,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Repository Hygiene & Documentation Accuracy | 0/TBD | Not started | - |
+| 1. Repository Hygiene & Documentation Accuracy | 0/1 | Not started | - |
 | 2. Data Integrity Hardening | 0/TBD | Not started | - |
 | 3. Frontend Test Coverage | 0/TBD | Not started | - |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
