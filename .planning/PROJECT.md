@@ -21,17 +21,17 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 - ✓ Terminal frontend UI (watchlist, main chart, portfolio heatmap, P&L chart, positions table, chat panel, trade bar) — `frontend/src/components/`
 - ✓ Docker packaging (Dockerfile, docker-compose.yml, scripts/)
 - ✓ E2E test suite (Playwright, 7 spec files covering fresh-start through SSE resilience) — `test/`
+- ✓ Repo hygiene: `test/node_modules/` (64 files) and `db/finally.db` untracked from git (working copies preserved, both already gitignored going forward) — Validated in Phase 1
+- ✓ Stale doc comment in `backend/CLAUDE.md` fixed (claimed static frontend serving wasn't wired up; corrected to describe the actual `StaticFiles` mount) — Validated in Phase 1
 
 ### Active
 
 <!-- This hardening milestone. -->
 
 - [ ] Frontend unit test coverage for currently-untested components/hooks (13 of 18 components have no test file: `MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`)
-- [ ] Repo hygiene: untrack `test/node_modules/` (18MB, 64 files, already gitignored going forward) and `db/finally.db` (committed SQLite binary)
 - [ ] Resolve the two-DB-connection-entry-point footgun (`db.get_connection()` vs `app.db_utils.open_conn()`) so the correct usage pattern is harder to violate by accident
 - [ ] Add guardrails for unbounded append-only table growth (`trades`, `portfolio_snapshots`, `chat_messages`) and add a watchlist size cap
 - [ ] Verify the Docker build/run flow end-to-end (`docker build`, `docker run`, start/stop scripts, `.env` flow) actually works as PLAN.md documents
-- [ ] Fix the stale doc comment in `backend/CLAUDE.md` (claims static frontend serving isn't wired up; it already is)
 - [ ] Keep the full test suite green (backend 192/192, frontend 17/17+) through all of the above
 
 ### Out of Scope
@@ -82,4 +82,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-07-28 after initialization*
+*Last updated: 2026-07-28 after Phase 1 (Repository Hygiene & Documentation Accuracy) completion*
