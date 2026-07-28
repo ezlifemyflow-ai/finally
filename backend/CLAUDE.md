@@ -86,13 +86,30 @@ Six tables, all with a `user_id` column defaulting to `"default"` (single-user n
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-This serves `/api/health`, `/api/portfolio*`, `/api/watchlist*`, and
-`/api/stream/prices` (SSE). It reads/creates `db/finally.db` at the repo
-root on first request (via `init_db()` in the FastAPI lifespan) and picks
-the simulator or Massive market data source based on `MASSIVE_API_KEY`,
-same as documented above. Static frontend serving is **not** wired yet --
-see the `# TODO` in `app/main.py`; mount `frontend/out/` there once it
-exists, *after* the `/api/*` routers so it doesn't shadow them.
+This serves `/api/health`, `/api/portfolio*`, `/api/watchlist*`,
+`/api/chat`, and `/api/stream/prices` (SSE). It reads/creates
+`db/finally.db` at the repo root on first request (via `init_db()` in
+the FastAPI lifespan) and picks the simulator or Massive market data
+source based on `MASSIVE_API_KEY`, same as documented above.
+
+The built Next.js static export is served by `app/main.py` too:
+`create_app()` mounts it at `/` via `app.mount("/",
+StaticFiles(directory=str(frontend_dir), html=True), name="static")`.
+That mount is registered **last**, after every `/api/*` router
+(`create_stream_router`, `portfolio_router`, `watchlist_router`,
+`chat_router`, `health_router`) -- a catch-all `/` mount would otherwise
+shadow the API routes, so keep it last whenever you add a router.
+`frontend_dir` points at `frontend/out` relative to the repo root,
+computed as `Path(__file__).resolve().parent.parent.parent / "frontend" /
+"out"` rather than a cwd-relative path so it resolves identically in
+local dev and in the container (where the Dockerfile places the export at
+`/app/frontend/out`, a sibling of `/app/backend`) -- the same walk-up
+approach `db/connection.py`'s `DEFAULT_DB_PATH` uses. The mount is
+conditional on `frontend_dir.is_dir()`: with no export built,
+`create_app()` logs a warning and `/` returns 404 while every `/api/*`
+route keeps working -- the normal state for backend-only local
+development, where uvicorn runs without a prior `npm run build` in
+`frontend/`.
 
 ### Module layout
 
