@@ -12,7 +12,7 @@ FinAlly's full v1 feature set (live market data, portfolio trading, watchlist, A
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim
+- [x] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim (completed 2026-07-28)
 - [ ] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist
 - [ ] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks
 - [ ] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green
@@ -31,7 +31,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 1 plan
 
 Plans:
-- [ ] 01-01-PLAN.md — Untrack test/node_modules/ and db/finally.db, correct the stale static-serving claim in backend/CLAUDE.md, and confirm both test suites still pass
+- [x] 01-01-PLAN.md — Untrack test/node_modules/ and db/finally.db, correct the stale static-serving claim in backend/CLAUDE.md, and confirm both test suites still pass
 
 ### Phase 2: Data Integrity Hardening
 **Goal**: The two-DB-connection-entry-point footgun, unbounded append-only table growth, and unbounded watchlist size no longer carry latent data-correctness or scaling risk.
@@ -74,7 +74,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Repository Hygiene & Documentation Accuracy | 0/1 | Not started | - |
+| 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 0/TBD | Not started | - |
 | 3. Frontend Test Coverage | 0/TBD | Not started | - |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
