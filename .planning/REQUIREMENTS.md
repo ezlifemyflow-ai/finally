@@ -31,7 +31,7 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 ### Data Integrity
 
-- [ ] **DATA-01**: The two DB connection entry points (`db.get_connection()` vs `app.db_utils.open_conn()`) are resolved so misusing the wrong one post-startup is structurally harder, not just documented
+- [x] **DATA-01**: The two DB connection entry points (`db.get_connection()` vs `app.db_utils.open_conn()`) are resolved so misusing the wrong one post-startup is structurally harder, not just documented
 - [ ] **DATA-02**: Unbounded growth of `trades`, `portfolio_snapshots`, and `chat_messages` has a retention or pagination guardrail
 - [ ] **DATA-03**: The watchlist has an enforced maximum size, applied to both manual `POST /api/watchlist` and LLM-driven `watchlist_changes`
 
@@ -77,7 +77,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | HYG-01 | Phase 1 | Complete |
 | HYG-02 | Phase 1 | Complete |
 | HYG-03 | Phase 1 | Complete |
-| DATA-01 | Phase 2 | Pending |
+| DATA-01 | Phase 2 | Complete |
 | DATA-02 | Phase 2 | Pending |
 | DATA-03 | Phase 2 | Pending |
 | DEPLOY-01 | Phase 4 | Pending |

@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from db import DEFAULT_DB_PATH, get_connection, init_db
-from db.crud import get_cash_balance, get_watchlist, update_cash_balance
+from db.crud import get_cash_balance, get_watchlist, remove_watchlist_ticker, update_cash_balance
 from db.seed import SEED_WATCHLIST_TICKERS
 
 TABLES = {
@@ -84,6 +84,29 @@ class TestIdempotentInit:
         conn2 = get_connection(db_path)
         assert get_cash_balance(conn2) == 12345.0
         conn2.close()
+
+    def test_deleted_default_ticker_is_not_resurrected(self, db_path):
+        """A user-deleted default ticker must stay deleted across reconnects.
+
+        `db.seed.seed_default_data()` gates the whole seed on the existence of
+        a `users_profile` row and returns early if one is present, so seeding
+        is a true one-time event (see `backend/db/seed.py`). This pins that
+        behavior: without the gate, the `INSERT OR IGNORE` would silently
+        re-add AAPL on the next connection, because the
+        `UNIQUE(user_id, ticker)` constraint that makes the insert a no-op is
+        gone once the row is deleted.
+        """
+        conn = get_connection(db_path)
+        remove_watchlist_ticker(conn, "AAPL")
+        conn.commit()
+        conn.close()
+
+        conn2 = get_connection(db_path)
+        tickers = {row["ticker"] for row in get_watchlist(conn2)}
+        conn2.close()
+
+        assert "AAPL" not in tickers
+        assert len(tickers) == len(SEED_WATCHLIST_TICKERS) - 1
 
     def test_reinit_does_not_duplicate_watchlist(self, db_path):
         get_connection(db_path).close()

@@ -54,7 +54,7 @@ from db import get_connection, init_db, DEFAULT_DB_PATH
 
 ### Connecting
 
-- **`get_connection(path=None) -> sqlite3.Connection`** — The single entry point for DB access. Lazily creates the schema and seeds default data if needed, so it's always safe to call, including repeatedly (e.g., once per request, or many times in tests against fresh temp paths). `path` is a filesystem path, `":memory:"` for an ephemeral DB, or `None` for the default location (`<repo_root>/db/finally.db`, exposed as `DEFAULT_DB_PATH`). Returned connections have `row_factory = sqlite3.Row` (dict-like column access, e.g. `row["ticker"]`).
+- **`get_connection(path=None) -> sqlite3.Connection`** — The **startup and test** entry point for DB access. Lazily creates the schema and seeds default data if needed. It is safe to call repeatedly (schema creation is idempotent, and seeding is gated on `users_profile` existence so it happens exactly once — see `db/seed.py`), but it is intended for `init_db()` at startup and for tests against fresh temp paths, **not** for per-request use: every call re-runs `executescript(schema.sql)` plus a `SELECT`, which is wasted work on the request path. Post-startup code uses `app.db_utils.open_conn()` instead — see "DB-connection convention" below, which is enforced by `tests/test_db_connection_guard.py`. `path` is a filesystem path, `":memory:"` for an ephemeral DB, or `None` for the default location (`<repo_root>/db/finally.db`, exposed as `DEFAULT_DB_PATH`). Returned connections have `row_factory = sqlite3.Row` (dict-like column access, e.g. `row["ticker"]`).
 - **`init_db(path=None) -> None`** — Thin convenience wrapper around `get_connection()` for an explicit, fail-fast call at FastAPI startup. Not required for correctness — `get_connection()` self-initializes regardless — but useful for a clear startup step.
 
 Write helpers below execute their statement but do **not** commit, so callers can group multiple writes (e.g., insert a trade + upsert a position + record a snapshot) into one atomic transaction via `conn.commit()` or `with conn:`.
@@ -132,15 +132,30 @@ Route handlers do **not** call `db.get_connection()` directly, and
 - The periodic snapshot background task in `app.main` does the same via `open_conn()` directly.
 
 **Why not just call `db.get_connection()` on every request** (as the
-"cheap, safe, short-lived connection" guidance might first suggest): its
-seeding step (`db/seed.py`) re-inserts any of the 10 default watchlist
-tickers that are missing, using `INSERT OR IGNORE` keyed on
-`UNIQUE(user_id, ticker)`. That's correctly idempotent for a fresh DB,
-but once a user *deletes* a default ticker, the constraint that made the
-insert a no-op is gone -- so the **next** `get_connection()` call
-(the next API request, or the next snapshot tick) silently resurrects
-it. Routing all post-startup connections through `open_conn()` instead
-(schema/seed already done once by `init_db()`) avoids this entirely.
+"cheap, safe, short-lived connection" guidance might first suggest):
+
+1. **It is not free.** Every call re-runs `executescript(schema.sql)` plus
+   the seed-gate `SELECT` before handing back a connection. That's wasted
+   work on every API request and every 30s snapshot tick.
+2. **It is not a live bug today, but it is the wrong dependency.**
+   `seed_default_data()` (`db/seed.py`) gates the whole seed on the
+   existence of a `users_profile` row and returns early if one exists, so
+   seeding is a true one-time event and a deleted default watchlist ticker
+   stays deleted. Earlier revisions of this file claimed the next
+   `get_connection()` call would resurrect it — that is not reachable with
+   the gate in place, and `tests/db/test_connection.py::TestIdempotentInit`
+   pins the behavior. But routing every request through the seeding path
+   would make watchlist correctness depend on that single early return.
+3. **So the split is defense-in-depth**, not folklore: schema/seed happen
+   once via `init_db()`, and everything after that uses `open_conn()`.
+
+This convention is enforced statically by
+`backend/tests/test_db_connection_guard.py`, which parses every `.py` file
+under `backend/app/` and `backend/db/` with `ast` and fails the suite on
+any `get_connection()` call site outside the allowlist. Allowed call
+sites: `app/main.py` (the lifespan), `db/connection.py` (which defines it),
+and anything under `tests/` (outside the scanned roots — fixtures
+legitimately call it per-test against fresh temp-file DBs).
 `open_conn()` deliberately raises if given `":memory:"` for the same
 reason `:memory:` DBs don't survive across separate connections --
 use a real temp-file path in tests (see `tests/api/conftest.py`).
