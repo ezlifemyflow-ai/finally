@@ -19,6 +19,7 @@ import pytest
 
 from app.llm.client import LLMResponseError
 from app.llm.schemas import ChatLLMResponse, TradeAction, WatchlistAction
+from app.services.watchlist import MAX_WATCHLIST_SIZE
 from db import get_connection, get_recent_chat_messages
 
 
@@ -180,6 +181,41 @@ class TestChatRealLLMPath:
 
         tickers = {item["ticker"] for item in client.get("/api/watchlist").json()["tickers"]}
         assert "PYPL" in tickers
+
+    def test_llm_watchlist_add_at_cap_is_reported_failed(self, client, monkeypatch):
+        """The watchlist cap cannot be bypassed by going through the LLM.
+
+        This is the reason the cap lives in `app/services/watchlist.py` rather
+        than in `app/api/watchlist.py` (decision D-07): chat-driven adds call
+        the service directly, never the REST route, so a route-layer check
+        would leave this path wide open. Phase 2 Success Criterion 3 requires
+        the rejection on BOTH surfaces, with the same message. The chat
+        endpoint still returns 200 -- a failed action never aborts the request
+        (see `backend/CLAUDE.md`, "Request / response shape").
+        """
+        seeded = len(client.get("/api/watchlist").json()["tickers"])
+        for i in range(MAX_WATCHLIST_SIZE - seeded):
+            resp = client.post("/api/watchlist", json={"ticker": f"Z{chr(65 + i)}"})
+            assert resp.status_code == 201
+
+        fake_response = ChatLLMResponse(
+            message="Adding PYPL.",
+            trades=[],
+            watchlist_changes=[WatchlistAction(ticker="PYPL", action="add")],
+        )
+        monkeypatch.setattr("app.api.chat.call_llm", lambda messages: fake_response)
+
+        resp = client.post("/api/chat", json={"message": "add PYPL to my watchlist"})
+        assert resp.status_code == 200
+        body = resp.json()
+
+        assert body["watchlist_changes"][0]["status"] == "failed"
+        assert "full" in body["watchlist_changes"][0]["error"].lower()
+        assert body["message"] == "Adding PYPL."  # assistant reply still comes back
+
+        listed = client.get("/api/watchlist").json()["tickers"]
+        assert len(listed) == MAX_WATCHLIST_SIZE
+        assert not any(item["ticker"] == "PYPL" for item in listed)
 
     def test_invalid_ticker_from_llm_reported_as_failed_trade(self, client, monkeypatch):
         fake_response = ChatLLMResponse(
