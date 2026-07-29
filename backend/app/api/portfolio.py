@@ -20,6 +20,17 @@ from app.schemas import PortfolioHistoryOut, PortfolioOut, TradeRequest, TradeRe
 from app.services import TradeError, execute_trade, get_portfolio_state
 from db import get_portfolio_snapshots
 
+#: Default cap on GET /api/portfolio/history when the caller omits ?limit.
+#: Snapshots accrue every 30s (`app.main.SNAPSHOT_INTERVAL_SECONDS`) plus one
+#: per trade, forever -- a long-running container therefore has an
+#: ever-growing `portfolio_snapshots` table and an unpaginated request would
+#: return all of it. 500 rows is roughly 4.2 hours of history, enough for the
+#: P&L chart while keeping the default response bounded. Response-size policy
+#: lives here rather than in `db/crud.py`, which is deliberately policy-free
+#: (see its module docstring). An explicit `?limit` still overrides this, with
+#: no server-side ceiling -- intentional per decision D-05.
+DEFAULT_HISTORY_LIMIT = 500
+
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
 
@@ -49,7 +60,9 @@ def trade(payload: TradeRequest, request: Request) -> TradeResponse:
 @router.get("/history", response_model=PortfolioHistoryOut)
 def history(
     request: Request,
-    limit: int | None = Query(default=None, gt=0, description="Most recent N snapshots"),
+    limit: int = Query(
+        default=DEFAULT_HISTORY_LIMIT, gt=0, description="Most recent N snapshots (default 500)"
+    ),
 ) -> PortfolioHistoryOut:
     with db_conn(request) as conn:
         snapshots = get_portfolio_snapshots(conn, limit=limit)
