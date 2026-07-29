@@ -2,7 +2,7 @@
 phase: 2
 slug: data-integrity-hardening
 status: draft
-nyquist_compliant: false
+nyquist_compliant: true
 wave_0_complete: false
 created: 2026-07-29
 ---
@@ -40,20 +40,22 @@ Lint gate: `cd backend && uv run --extra dev ruff check app/ db/ tests/` (verifi
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 02-TBD | TBD | 0 | DATA-01 | V12 (advisory) | No `get_connection()` call outside `app/main.py` + `db/connection.py` | unit (static) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestGetConnectionCallSites -q` | ❌ Wave 0 (new file) |
-| 02-TBD | TBD | 0 | DATA-01 | — | Scanner detects direct / attribute / aliased calls; ignores prose (positive control) | unit (control) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestScannerItself -q` | ❌ Wave 0 (new file) |
-| 02-TBD | TBD | 0 | DATA-01 | — | Scan is non-trivial (≥25 files, includes `app/main.py`) | unit (control) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestGetConnectionCallSites::test_scan_actually_covered_the_source_tree -q` | ❌ Wave 0 (new file) |
-| 02-TBD | TBD | 1 | DATA-01 | — | Deleted default ticker is not resurrected by a repeat `get_connection()` (seed-gate regression) | unit | `uv run --extra dev pytest tests/db/test_connection.py -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-02 | V13 | `GET /api/portfolio/history` with no `?limit` returns ≤500 rows | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-02 | V13 | Explicit `?limit=N` still overrides the default | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-02 | — | Existing history tests (1 snapshot / 0 snapshots) still pass | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | ✅ exists (`test_routes.py:81,89`) |
-| 02-TBD | TBD | 1 | DATA-03 | V5 | Service raises `ValueError` when adding a *new* ticker at the cap | unit | `uv run --extra dev pytest tests/services/test_watchlist_service.py -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-03 | V5 | Re-adding an *existing* ticker at the cap still succeeds (idempotency) | unit | `uv run --extra dev pytest tests/services/test_watchlist_service.py -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-03 | V7 | `POST /api/watchlist` at cap → 400 with the cap message in `detail` (also fixes the pre-existing 500 bug) | integration | `uv run --extra dev pytest tests/api/test_routes.py -k watchlist -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 1 | DATA-03 | V5 | LLM `watchlist_changes` add at cap → 200 with `status="failed"` + error text | integration | `uv run --extra dev pytest tests/api/test_chat.py -q` | ✅ file exists, test missing |
-| 02-TBD | TBD | 2 | QUAL-01 | — | Full suite green (192 baseline + new tests) | suite | `uv run --extra dev pytest -q` | ✅ |
+| 02-01-T1 | 02-01 | 1 | DATA-01 | T-02-01, V12 | No `get_connection()` call outside `app/main.py` + `db/connection.py` | unit (static) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestGetConnectionCallSites -q` | created by this task | planned |
+| 02-01-T1 | 02-01 | 1 | DATA-01 | T-02-02 | Scanner detects direct / attribute / aliased calls; ignores prose (positive+negative controls) | unit (control) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestScannerItself -q` | created by this task | planned |
+| 02-01-T1 | 02-01 | 1 | DATA-01 | T-02-02 | Scan is non-trivial (>=25 files, includes `app/main.py` and `db/connection.py`) | unit (control) | `uv run --extra dev pytest tests/test_db_connection_guard.py::TestGetConnectionCallSites::test_scan_actually_covered_the_source_tree -q` | created by this task | planned |
+| 02-01-T2 | 02-01 | 1 | DATA-01 | T-02-01 | Deleted default ticker is not resurrected by a repeat `get_connection()` (seed-gate regression) | unit | `uv run --extra dev pytest tests/db/test_connection.py -q` | file exists, test added | planned |
+| 02-01-T3 | 02-01 | 1 | DATA-01 | T-02-04 | Stale resurrection-bug prose corrected in `db_utils.py`, `backend/CLAUDE.md`, `CONCERNS.md`; suite unaffected | suite + CLI grep | `uv run --extra dev pytest -q` plus the grep assertions in the task | n/a (docs) | planned |
+| 02-02-T1 | 02-02 | 1 | DATA-02 | T-02-05, T-02-07 | `DEFAULT_HISTORY_LIMIT = 500` on the `Query` default; `gt=0` preserved; no `le=`; crud untouched | integration | `uv run --extra dev pytest tests/api/test_routes.py tests/db/test_crud.py -q` | file exists | planned |
+| 02-02-T2 | 02-02 | 1 | DATA-02 | T-02-05 | No `?limit` returns <=500 rows (most recent window) against 600 seeded snapshots | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | file exists, test added | planned |
+| 02-02-T2 | 02-02 | 1 | DATA-02 | T-02-06 | Explicit `?limit=N` still overrides in both directions (no clamp, per D-05) | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | file exists, test added | planned |
+| 02-02-T2 | 02-02 | 1 | DATA-02 | T-02-07 | `?limit=0` still returns 422 | integration | `uv run --extra dev pytest tests/api/test_routes.py -k history -q` | file exists, test added | planned |
+| 02-03-T1 | 02-03 | 2 | DATA-03 | T-02-09, T-02-13 | Service raises `ValueError` for a NEW ticker at the cap; no row written, market source untouched | unit | `uv run --extra dev pytest tests/services/test_watchlist_service.py -q` | file exists, tests added | planned |
+| 02-03-T1 | 02-03 | 2 | DATA-03 | T-02-12 | Re-adding an EXISTING ticker at the cap still succeeds (idempotency survives the cap) | unit | `uv run --extra dev pytest tests/services/test_watchlist_service.py -q` | file exists, test added | planned |
+| 02-03-T2 | 02-03 | 2 | DATA-03 | T-02-11 | `POST /api/watchlist` at cap -> 400 with the cap message in `detail` (fixes the pre-existing 500) | integration | `uv run --extra dev pytest tests/api/test_routes.py -q` | file exists, tests added | planned |
+| 02-03-T3 | 02-03 | 2 | DATA-03 | T-02-10 | LLM `watchlist_changes` add at cap -> 200 with `status="failed"` + error text; watchlist did not grow | integration | `uv run --extra dev pytest tests/api/test_chat.py -q` | file exists, test added | planned |
+| 02-03-T3 | 02-03 | 2 | QUAL-01 | — | Full suite green (>192 passing) and ruff clean — phase gate | suite | `uv run --extra dev pytest -q` and `uv run --extra dev ruff check app/ db/ tests/` | exists | planned |
 
-*Task IDs and wave assignments are TBD until the planner produces PLAN.md — this table will be reconciled against actual plan/task IDs during planning.*
+*Reconciled against the actual plan/task IDs on 2026-07-29. Wave 0 gap (`tests/test_db_connection_guard.py`) is created by 02-01 Task 1, which is the first task of wave 1 and blocks nothing else.*
 
 ---
 
@@ -105,11 +107,11 @@ Security posture for this phase is narrow: backend-only, no new endpoint, no new
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references (`test_db_connection_guard.py`)
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 10s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references (`test_db_connection_guard.py` — created by 02-01 Task 1)
+- [x] No watch-mode flags
+- [x] Feedback latency < 10s (~6s full suite)
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** reconciled with 02-01 / 02-02 / 02-03 PLAN.md on 2026-07-29
