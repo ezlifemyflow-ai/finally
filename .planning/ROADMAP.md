@@ -7,6 +7,7 @@ FinAlly's full v1 feature set (live market data, portfolio trading, watchlist, A
 ## Phases
 
 **Phase Numbering:**
+
 - Integer phases (1, 2, 3): Planned milestone work
 - Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
 
@@ -20,56 +21,74 @@ Decimal phases appear between their surrounding integers in numeric order.
 ## Phase Details
 
 ### Phase 1: Repository Hygiene & Documentation Accuracy
+
 **Goal**: The repository accurately reflects tracked source vs. generated/runtime artifacts, and backend documentation matches actual behavior.
 **Depends on**: Nothing (first phase)
 **Requirements**: HYG-01, HYG-02, HYG-03
 **Success Criteria** (what must be TRUE):
+
   1. `git ls-files` no longer lists any file under `test/node_modules/` (already gitignored going forward; local working copy is unaffected)
   2. `git ls-files` no longer lists `db/finally.db` (the runtime SQLite file remains on disk and functional; only its git tracking is removed)
   3. `backend/CLAUDE.md`'s API Layer section accurately states that the built static export is served by `app/main.py`, with no stale claim that it "is not wired yet"
   4. Existing backend and frontend test suites still pass unaffected by these hygiene-only changes
+
 **Plans**: 1 plan
 
 Plans:
+
 - [x] 01-01-PLAN.md — Untrack test/node_modules/ and db/finally.db, correct the stale static-serving claim in backend/CLAUDE.md, and confirm both test suites still pass
 
 ### Phase 2: Data Integrity Hardening
+
 **Goal**: The two-DB-connection-entry-point footgun, unbounded append-only table growth, and unbounded watchlist size no longer carry latent data-correctness or scaling risk.
 **Depends on**: Nothing (independent of Phase 1; backend-only changes)
 **Requirements**: DATA-01, DATA-02, DATA-03
 **Success Criteria** (what must be TRUE):
+
   1. A developer adding a new route or background task reaching for a DB connection cannot easily reach for the seeding/reseed-capable `get_connection()` by accident — the correct per-request/background-task path is structurally favored, not just documented
   2. `trades`, `portfolio_snapshots`, and `chat_messages` have a retention or pagination guardrail in place — `GET /api/portfolio/history` returns a bounded result set even against a long-running container's history
   3. Adding a ticker beyond a defined maximum watchlist size is rejected with a clear error, whether attempted via `POST /api/watchlist` or via the LLM's `watchlist_changes`
   4. Full backend pytest suite passes (192+/192, including new tests covering all three fixes above)
+
 **Plans**: 3 plans
 
 Plans:
+**Wave 1**
+
 - [ ] 02-01-PLAN.md — AST-based `db.get_connection()` call-site guard test, seed-gate non-resurrection regression test, and correction of the stale resurrection-bug prose (DATA-01)
 - [ ] 02-02-PLAN.md — `DEFAULT_HISTORY_LIMIT = 500` bound on `GET /api/portfolio/history` plus default/override/validation tests (DATA-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 02-03-PLAN.md — `MAX_WATCHLIST_SIZE = 25` service-layer cap, `ValueError` to HTTP 400 fix on `POST /api/watchlist`, and REST + LLM path tests (DATA-03)
 
 ### Phase 3: Frontend Test Coverage
+
 **Goal**: Every currently-untested frontend component and hook has unit test coverage, closing the isolation/speed gap between the existing E2E safety net and fast component-level tests.
 **Depends on**: Nothing (independent of Phase 1 and Phase 2; frontend-only changes)
 **Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-05, TEST-06, TEST-07, TEST-08, TEST-09, TEST-10, TEST-11, TEST-12, TEST-13
 **Success Criteria** (what must be TRUE):
+
   1. All 13 previously-untested components/hooks (`MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`) have a co-located `.test.tsx`/`.test.ts` file
   2. `PriceStreamContext`'s test suite includes a regression test that pushes more than 264 price ticks and asserts no crash — the specific array-mutation bug the current implementation was built to fix
   3. `npm test` (vitest run) passes with 0 failures across the full frontend suite, including all newly added tests
+
 **Plans**: TBD
 **UI hint**: yes
 
 ### Phase 4: Deployment Verification & Quality Gate
+
 **Goal**: The documented Docker/local-run flow works exactly as PLAN.md describes, and the full test suite (backend + frontend) is confirmed green as the final release bar for this milestone.
 **Depends on**: Phase 2, Phase 3 (verifies the full built app including the backend hardening and new frontend test coverage from those phases)
 **Requirements**: DEPLOY-01, DEPLOY-02, DEPLOY-03, DEPLOY-04, QUAL-01, QUAL-02
 **Success Criteria** (what must be TRUE):
+
   1. `docker build` succeeds for the full multi-stage image with no errors
   2. A running container (via `docker run` or `scripts/start_windows.ps1`) serves the built static export at `/`, all `/api/*` REST routes, and the `/api/stream/prices` SSE endpoint — all reachable on port 8000 from one container
   3. `scripts/start_windows.ps1` and `scripts/stop_windows.ps1` are idempotent — running each twice in a row produces no errors and leaves the correct end state (container running / container stopped, data volume preserved)
   4. The `.env` flow works end-to-end: the simulator runs by default with no `MASSIVE_API_KEY` set, `LLM_MOCK=true` produces deterministic mock chat responses, and `OPENROUTER_API_KEY` is used for real LLM calls when present and `LLM_MOCK` is unset
   5. Full backend pytest suite (192+/192) and full frontend vitest suite pass together as the final combined baseline for this milestone
+
 **Plans**: TBD
 
 ## Progress
