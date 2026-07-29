@@ -23,16 +23,17 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 - ✓ E2E test suite (Playwright, 7 spec files covering fresh-start through SSE resilience) — `test/`
 - ✓ Repo hygiene: `test/node_modules/` (64 files) and `db/finally.db` untracked from git (working copies preserved, both already gitignored going forward) — Validated in Phase 1
 - ✓ Stale doc comment in `backend/CLAUDE.md` fixed (claimed static frontend serving wasn't wired up; corrected to describe the actual `StaticFiles` mount) — Validated in Phase 1
+- ✓ DB-connection footgun (`db.get_connection()` vs `app.db_utils.open_conn()`) closed via a structural AST-based pytest guard (`backend/tests/test_db_connection_guard.py`), plus a regression test pinning the seed-gate that already prevents default-ticker resurrection, plus corrected stale bug-claims in `backend/CLAUDE.md`/`db_utils.py`/`CONCERNS.md` — Validated in Phase 2
+- ✓ `GET /api/portfolio/history` bounded to 500 snapshots by default (`DEFAULT_HISTORY_LIMIT`), explicit `?limit=N` still overrides — Validated in Phase 2
+- ✓ Watchlist capped at 25 tickers, enforced once in `add_ticker_to_watchlist()`, applied uniformly to manual `POST /api/watchlist` and LLM-driven `watchlist_changes`; also fixed a pre-existing bug where the REST route 500'd instead of 400'ing on a service error — Validated in Phase 2
 
 ### Active
 
 <!-- This hardening milestone. -->
 
 - [ ] Frontend unit test coverage for currently-untested components/hooks (13 of 18 components have no test file: `MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`)
-- [ ] Resolve the two-DB-connection-entry-point footgun (`db.get_connection()` vs `app.db_utils.open_conn()`) so the correct usage pattern is harder to violate by accident
-- [ ] Add guardrails for unbounded append-only table growth (`trades`, `portfolio_snapshots`, `chat_messages`) and add a watchlist size cap
 - [ ] Verify the Docker build/run flow end-to-end (`docker build`, `docker run`, start/stop scripts, `.env` flow) actually works as PLAN.md documents
-- [ ] Keep the full test suite green (backend 192/192, frontend 17/17+) through all of the above
+- [ ] Keep the full test suite green (backend 208/208, frontend 17/17+) through all of the above
 
 ### Out of Scope
 
@@ -63,6 +64,8 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 | Reconstruct `frontend/src/lib/*` immediately rather than defer to roadmap | Missing files blocked `next build` entirely; the fix was mechanical (derivable from backend contracts + existing tests), not a design decision | ✓ Good — verified via tsc, vitest (17/17), and `next build` |
 | Scope this milestone to localhost-only hardening, no auth/deployment work | User confirmed this stays a local course-completion project, not a production deployment | — Pending |
 | Prioritize frontend test coverage, repo hygiene, DB footguns, and Docker verification | User selected all four gap categories from the codebase audit (`CONCERNS.md`) as priorities, aiming for a "green CI-equivalent bar" | — Pending |
+| DB-connection footgun fixed via a test-based structural guard (AST source scan), not a rename or runtime guard | Research found the resurrection bug the guard was meant to prevent no longer exists (seed-gate already blocks it); the guard remains valuable as defense-in-depth, keeping `get_connection()`'s "safe to call repeatedly" contract intact | ✓ Good — 208/208 backend tests, guard proven non-vacuous by an inserted-then-reverted violation |
+| `portfolio_snapshots` history capped via an API-side default limit (500) rather than DB pruning; `trades`/`chat_messages` left untouched | Call-graph analysis showed `trades` has no exposing route and `chat_messages` already defaults `limit=20` — only `portfolio_snapshots` had real unbounded exposure | ✓ Good — narrower, evidence-based scope; no data loss risk from pruning |
 
 ## Evolution
 
@@ -82,4 +85,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-07-28 after Phase 1 (Repository Hygiene & Documentation Accuracy) completion*
+*Last updated: 2026-07-29 after Phase 2 (Data Integrity Hardening) completion*
