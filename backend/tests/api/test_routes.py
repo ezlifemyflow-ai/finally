@@ -3,6 +3,7 @@
 import pytest
 
 from app.api.portfolio import DEFAULT_HISTORY_LIMIT
+from app.services.watchlist import MAX_WATCHLIST_SIZE
 from db import get_connection, insert_portfolio_snapshot
 
 
@@ -21,6 +22,19 @@ def _seed_snapshots(db_path, count: int) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def _fill_watchlist(client) -> None:
+    """POST letter-only fillers until the watchlist holds MAX_WATCHLIST_SIZE tickers.
+
+    Fillers are `ZA`, `ZB`, ... rather than numbered: the ticker pattern in
+    `app.schemas` rejects digits, so numbered fillers would 422 at the Pydantic
+    layer and the cap would never be exercised.
+    """
+    seeded = len(client.get("/api/watchlist").json()["tickers"])
+    for i in range(MAX_WATCHLIST_SIZE - seeded):
+        resp = client.post("/api/watchlist", json={"ticker": f"Z{chr(65 + i)}"})
+        assert resp.status_code == 201
 
 
 class TestHealth:
@@ -177,6 +191,40 @@ class TestWatchlistRoutes:
         assert resp.status_code == 201
 
         listed = client.get("/api/watchlist").json()["tickers"]
+        assert sum(1 for item in listed if item["ticker"] == "AAPL") == 1
+
+    def test_add_ticker_beyond_cap_returns_400(self, client):
+        """A 26th distinct ticker is rejected as a business-rule violation, not a 500.
+
+        This also fixes a pre-existing bug: `add_ticker_route` had no
+        `try`/`except` at all, so ANY `ValueError` raised by the service
+        escaped the handler and surfaced as HTTP 500. (The 422s this route
+        already produced come from Pydantic's field validator, which runs
+        before the handler body.)
+        """
+        _fill_watchlist(client)
+
+        resp = client.post("/api/watchlist", json={"ticker": "PYPL"})
+        assert resp.status_code == 400
+        assert "full" in resp.json()["detail"].lower()
+
+        listed = client.get("/api/watchlist").json()["tickers"]
+        assert len(listed) == MAX_WATCHLIST_SIZE
+        assert not any(item["ticker"] == "PYPL" for item in listed)
+
+    def test_add_existing_ticker_at_cap_is_still_idempotent(self, client):
+        """Re-adding an already-watched ticker at the cap is still a 201 no-op.
+
+        The service gates the cap on newness, so a user or LLM retry never
+        turns into an error just because the watchlist happens to be full.
+        """
+        _fill_watchlist(client)
+
+        resp = client.post("/api/watchlist", json={"ticker": "AAPL"})
+        assert resp.status_code == 201
+
+        listed = client.get("/api/watchlist").json()["tickers"]
+        assert len(listed) == MAX_WATCHLIST_SIZE
         assert sum(1 for item in listed if item["ticker"] == "AAPL") == 1
 
     def test_add_invalid_ticker_returns_422(self, client):

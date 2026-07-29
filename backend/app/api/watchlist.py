@@ -35,12 +35,21 @@ def get_watchlist_route(request: Request) -> WatchlistOut:
 @router.post("", response_model=WatchlistItemOut, status_code=status.HTTP_201_CREATED)
 async def add_ticker_route(payload: WatchlistAddRequest, request: Request) -> WatchlistItemOut:
     with db_conn(request) as conn:
-        item = await add_ticker_to_watchlist(
-            conn,
-            request.app.state.market_source,
-            request.app.state.price_cache,
-            payload.ticker,
-        )
+        try:
+            item = await add_ticker_to_watchlist(
+                conn,
+                request.app.state.market_source,
+                request.app.state.price_cache,
+                payload.ticker,
+            )
+        # 400, not the 422 the DELETE route below uses: the payload is
+        # well-formed here (Pydantic already validated the ticker's shape and
+        # would have returned 422 before this handler ran), so a watchlist-cap
+        # rejection is a business-rule violation -- the same treatment
+        # `TradeError` gets in `app/api/portfolio.py`. Without this the
+        # service's ValueError escaped uncaught and surfaced as a 500.
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     return WatchlistItemOut(**item)
 
 

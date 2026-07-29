@@ -22,6 +22,14 @@ from db import (
     remove_watchlist_ticker,
 )
 
+#: Hard cap on how many tickers one watchlist may hold (decision D-06).
+#: Every watched ticker permanently adds per-tick work to the GBM simulator
+#: and enlarges every `/api/stream/prices` SSE payload -- the stream pushes
+#: all known tickers on each tick -- so an unbounded watchlist is an unbounded
+#: streaming cost for every connected client. 25 is 2.5x the 10-ticker default
+#: seed watchlist in `db/seed.py`: generous for a single user, still bounded.
+MAX_WATCHLIST_SIZE = 25
+
 
 def _to_item(row: dict, price_cache: PriceCache) -> dict:
     update = price_cache.get(row["ticker"])
@@ -70,8 +78,30 @@ async def add_ticker_to_watchlist(
     Idempotent -- re-adding an already-watched ticker is a no-op on the DB
     side (per ``db.add_watchlist_ticker``) and ``MarketDataSource.add_ticker``
     is documented as a no-op if already present.
+
+    Raises:
+        ValueError: if the watchlist already holds ``MAX_WATCHLIST_SIZE``
+            tickers and ``ticker`` is not already on it. Deliberately a plain
+            ``ValueError`` with a human-readable message -- the same contract
+            as ``TradeError`` -- so both callers can surface the text
+            verbatim: the REST route as an HTTP 400 ``detail``, and the chat
+            route as a failed ``watchlist_changes`` entry's ``error``.
+            Re-adding an EXISTING ticker at the cap still succeeds; the
+            idempotency contract above is unchanged by the cap.
     """
     ticker = ticker.strip().upper()
+    existing = get_watchlist(conn, user_id)
+    # Gate on NEWNESS, not on the row count alone: a bare `len(...) >= MAX`
+    # check would break the idempotency contract above, turning a harmless
+    # user/LLM retry of an already-watched ticker into an error as soon as the
+    # watchlist filled up. Membership is compared after `.strip().upper()`
+    # because the DB stores tickers uppercased. Enforced here rather than in
+    # the route layer so chat-driven adds traverse the identical check.
+    if len(existing) >= MAX_WATCHLIST_SIZE and not any(r["ticker"] == ticker for r in existing):
+        raise ValueError(
+            f"Watchlist is full ({MAX_WATCHLIST_SIZE} tickers max). "
+            f"Remove a ticker before adding {ticker}."
+        )
     with conn:
         add_watchlist_ticker(conn, ticker, user_id)
     await market_source.add_ticker(ticker)
