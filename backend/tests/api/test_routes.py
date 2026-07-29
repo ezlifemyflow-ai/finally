@@ -2,6 +2,26 @@
 
 import pytest
 
+from app.api.portfolio import DEFAULT_HISTORY_LIMIT
+from db import get_connection, insert_portfolio_snapshot
+
+
+def _seed_snapshots(db_path, count: int) -> None:
+    """Insert `count` snapshots with ascending total_value (10_000.0 + i).
+
+    Opens its own connection against the same temp-file DB the `client`
+    fixture uses, so the route sees these rows. `insert_portfolio_snapshot`
+    deliberately does not commit (callers group writes into one transaction),
+    hence the explicit commit here.
+    """
+    conn = get_connection(db_path)
+    try:
+        for i in range(count):
+            insert_portfolio_snapshot(conn, 10_000.0 + i)
+        conn.commit()
+    finally:
+        conn.close()
+
 
 class TestHealth:
     def test_health_ok(self, client):
@@ -90,6 +110,45 @@ class TestPortfolioRoutes:
         resp = client.get("/api/portfolio/history")
         assert resp.status_code == 200
         assert resp.json()["snapshots"] == []
+
+    def test_history_default_limit_bounds_response(self, client, db_path):
+        """An unpaginated GET must stay bounded on a long-running container.
+
+        Snapshots accrue every 30s (`app.main.SNAPSHOT_INTERVAL_SECONDS`) plus
+        one per trade and are never pruned, so without a default the response
+        would grow without limit. Per decision D-05 the default is
+        `DEFAULT_HISTORY_LIMIT`, and it must return the MOST RECENT window
+        (still oldest-first) so the P&L chart shows current data.
+        """
+        total = DEFAULT_HISTORY_LIMIT + 100
+        _seed_snapshots(db_path, total)
+
+        resp = client.get("/api/portfolio/history")
+        assert resp.status_code == 200
+        snapshots = resp.json()["snapshots"]
+        assert len(snapshots) == DEFAULT_HISTORY_LIMIT
+        # Values were inserted ascending as 10_000.0 + i, and the limited query
+        # returns the newest `limit` rows oldest-first -- so the window is the
+        # tail, not the head.
+        assert snapshots[-1]["total_value"] == pytest.approx(10_000.0 + total - 1)
+        assert snapshots[0]["total_value"] == pytest.approx(10_000.0 + 100)
+
+    def test_history_explicit_limit_overrides_default(self, client, db_path):
+        """An explicit ?limit wins in both directions -- there is no clamp (D-05)."""
+        _seed_snapshots(db_path, DEFAULT_HISTORY_LIMIT + 100)
+
+        smaller = client.get("/api/portfolio/history?limit=3")
+        assert smaller.status_code == 200
+        assert len(smaller.json()["snapshots"]) == 3
+
+        larger = client.get(f"/api/portfolio/history?limit={DEFAULT_HISTORY_LIMIT + 50}")
+        assert larger.status_code == 200
+        assert len(larger.json()["snapshots"]) > DEFAULT_HISTORY_LIMIT
+
+    def test_history_rejects_non_positive_limit(self, client):
+        """The pre-existing `gt=0` validation is preserved by the new default."""
+        resp = client.get("/api/portfolio/history?limit=0")
+        assert resp.status_code == 422
 
 
 class TestWatchlistRoutes:
