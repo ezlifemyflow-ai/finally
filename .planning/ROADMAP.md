@@ -55,8 +55,8 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 02-01-PLAN.md — AST-based `db.get_connection()` call-site guard test, seed-gate non-resurrection regression test, and correction of the stale resurrection-bug prose (DATA-01)
-- [ ] 02-02-PLAN.md — `DEFAULT_HISTORY_LIMIT = 500` bound on `GET /api/portfolio/history` plus default/override/validation tests (DATA-02)
+- [x] 02-01-PLAN.md — AST-based `db.get_connection()` call-site guard test, seed-gate non-resurrection regression test, and correction of the stale resurrection-bug prose (DATA-01)
+- [x] 02-02-PLAN.md — `DEFAULT_HISTORY_LIMIT = 500` bound on `GET /api/portfolio/history` plus default/override/validation tests (DATA-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
@@ -99,6 +99,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
-| 2. Data Integrity Hardening | 0/3 | Not started | - |
+| 2. Data Integrity Hardening | 2/3 | In Progress|  |
 | 3. Frontend Test Coverage | 0/TBD | Not started | - |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
