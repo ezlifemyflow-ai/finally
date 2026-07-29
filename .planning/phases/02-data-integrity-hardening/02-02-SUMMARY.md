@@ -130,6 +130,17 @@ None — no external service configuration required.
 - Zero frontend/E2E blast radius: `frontend/src/hooks/usePortfolioHistory.ts` always sends `?limit=200` and never exercises the default; `test/tests/05-visualization.spec.ts` asserts `snapshots.length >= 2`, far under 500. Neither needed a change, but Phase 4 should still re-run the E2E suite after the phase merges.
 - No blockers.
 
+## Self-Check: PASSED
+
+- `backend/app/api/portfolio.py` — FOUND
+- `backend/tests/api/test_routes.py` — FOUND
+- `.planning/phases/02-data-integrity-hardening/02-02-SUMMARY.md` — FOUND
+- Commit `805ec37` (Task 1, feat) — FOUND
+- Commit `8f437bc` (Task 2, test) — FOUND
+- Commit `1823495` (metadata, docs) — FOUND
+- Working tree clean; no uncommitted or untracked files.
+- No shared orchestrator artifacts touched (`STATE.md`, `ROADMAP.md`, `REQUIREMENTS.md` all unmodified — worktree mode).
+
 ---
 *Phase: 02-data-integrity-hardening*
 *Completed: 2026-07-29*
