@@ -14,7 +14,7 @@ FinAlly's full v1 feature set (live market data, portfolio trading, watchlist, A
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim (completed 2026-07-28)
-- [ ] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist
+- [x] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist (completed 2026-07-29)
 - [ ] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks
 - [ ] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green
 
@@ -60,7 +60,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 02-03-PLAN.md — `MAX_WATCHLIST_SIZE = 25` service-layer cap, `ValueError` to HTTP 400 fix on `POST /api/watchlist`, and REST + LLM path tests (DATA-03)
+- [x] 02-03-PLAN.md — `MAX_WATCHLIST_SIZE = 25` service-layer cap, `ValueError` to HTTP 400 fix on `POST /api/watchlist`, and REST + LLM path tests (DATA-03)
 
 ### Phase 3: Frontend Test Coverage
 
@@ -99,6 +99,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
-| 2. Data Integrity Hardening | 2/3 | In Progress|  |
+| 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 0/TBD | Not started | - |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
