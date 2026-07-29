@@ -33,7 +33,7 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 - [x] **DATA-01**: The two DB connection entry points (`db.get_connection()` vs `app.db_utils.open_conn()`) are resolved so misusing the wrong one post-startup is structurally harder, not just documented
 - [x] **DATA-02**: Unbounded growth of `trades`, `portfolio_snapshots`, and `chat_messages` has a retention or pagination guardrail
-- [ ] **DATA-03**: The watchlist has an enforced maximum size, applied to both manual `POST /api/watchlist` and LLM-driven `watchlist_changes`
+- [x] **DATA-03**: The watchlist has an enforced maximum size, applied to both manual `POST /api/watchlist` and LLM-driven `watchlist_changes`
 
 ### Deployment Verification
 
@@ -79,7 +79,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | HYG-03 | Phase 1 | Complete |
 | DATA-01 | Phase 2 | Complete |
 | DATA-02 | Phase 2 | Complete |
-| DATA-03 | Phase 2 | Pending |
+| DATA-03 | Phase 2 | Complete |
 | DEPLOY-01 | Phase 4 | Pending |
 | DEPLOY-02 | Phase 4 | Pending |
 | DEPLOY-03 | Phase 4 | Pending |
