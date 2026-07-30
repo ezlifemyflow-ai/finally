@@ -73,8 +73,25 @@ Plans:
   2. `PriceStreamContext`'s test suite includes a regression test that pushes more than 264 price ticks and asserts no crash — the specific array-mutation bug the current implementation was built to fix
   3. `npm test` (vitest run) passes with 0 failures across the full frontend suite, including all newly added tests
 
-**Plans**: TBD
+**Plans**: 7 plans
 **UI hint**: yes
+
+Plans:
+**Wave 1**
+
+- [ ] 03-01-PLAN.md — Shared `frontend/src/test/rechartsStubs.tsx` stub module plus the export-only edit to `PortfolioHeatmap.tsx` (prerequisites for TEST-01/05/06/09)
+- [ ] 03-02-PLAN.md — Pure-prop component tests: `ConnectionDot`, `ChatMessageBubble`, `TradeBar` (TEST-03, TEST-02, TEST-08)
+- [ ] 03-03-PLAN.md — REST hook tests via `vi.mock("@/lib/api")`: `usePortfolio`, `usePortfolioHistory`, `useWatchlist` (TEST-11, TEST-12, TEST-13)
+- [ ] 03-04-PLAN.md — `PriceStreamContext` coverage including the >264-tick array-mutation regression and the 480-point cap (TEST-10)
+
+**Wave 2** *(blocked on 03-01)*
+
+- [ ] 03-05-PLAN.md — Recharts-stubbed component tests: `Sparkline`, `PnlChart`, `PortfolioHeatmap` plus direct `TreemapCell`/`HeatmapTooltip` unit tests (TEST-09, TEST-05, TEST-06)
+- [ ] 03-06-PLAN.md — Context-driven component tests via `PriceStreamProvider`: `TickerTape`, `Header`, `MainChart` (TEST-07, TEST-04, TEST-01)
+
+**Wave 3** *(blocked on Waves 1-2)*
+
+- [ ] 03-07-PLAN.md — Full-suite gate (`npm test` 18 files / 0 failures + `npx tsc --noEmit`), phase invariant audit, and VALIDATION.md sign-off
 
 ### Phase 4: Deployment Verification & Quality Gate
 
@@ -100,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
-| 3. Frontend Test Coverage | 0/TBD | Not started | - |
+| 3. Frontend Test Coverage | 0/7 | Planned | - |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
