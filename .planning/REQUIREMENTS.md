@@ -9,19 +9,19 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 ### Frontend Test Coverage
 
-- [ ] **TEST-01**: `MainChart` component has unit test coverage
-- [ ] **TEST-02**: `ChatMessageBubble` component has unit test coverage
-- [ ] **TEST-03**: `ConnectionDot` component has unit test coverage
-- [ ] **TEST-04**: `Header` component has unit test coverage
-- [ ] **TEST-05**: `PnlChart` component has unit test coverage
-- [ ] **TEST-06**: `PortfolioHeatmap` component has unit test coverage
-- [ ] **TEST-07**: `TickerTape` component has unit test coverage
-- [ ] **TEST-08**: `TradeBar` component has unit test coverage
-- [ ] **TEST-09**: `Sparkline` component has unit test coverage
-- [ ] **TEST-10**: `PriceStreamContext` has unit test coverage, including a regression test for the >264-tick array-mutation bug it was built to fix
-- [ ] **TEST-11**: `usePortfolio` hook has unit test coverage
-- [ ] **TEST-12**: `usePortfolioHistory` hook has unit test coverage
-- [ ] **TEST-13**: `useWatchlist` hook has unit test coverage
+- [x] **TEST-01**: `MainChart` component has unit test coverage
+- [x] **TEST-02**: `ChatMessageBubble` component has unit test coverage
+- [x] **TEST-03**: `ConnectionDot` component has unit test coverage
+- [x] **TEST-04**: `Header` component has unit test coverage
+- [x] **TEST-05**: `PnlChart` component has unit test coverage
+- [x] **TEST-06**: `PortfolioHeatmap` component has unit test coverage
+- [x] **TEST-07**: `TickerTape` component has unit test coverage
+- [x] **TEST-08**: `TradeBar` component has unit test coverage
+- [x] **TEST-09**: `Sparkline` component has unit test coverage
+- [x] **TEST-10**: `PriceStreamContext` has unit test coverage, including a regression test for the >264-tick array-mutation bug it was built to fix
+- [x] **TEST-11**: `usePortfolio` hook has unit test coverage
+- [x] **TEST-12**: `usePortfolioHistory` hook has unit test coverage
+- [x] **TEST-13**: `useWatchlist` hook has unit test coverage
 
 ### Repository Hygiene
 
@@ -61,19 +61,19 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TEST-01 | Phase 3 | Pending |
-| TEST-02 | Phase 3 | Pending |
-| TEST-03 | Phase 3 | Pending |
-| TEST-04 | Phase 3 | Pending |
-| TEST-05 | Phase 3 | Pending |
-| TEST-06 | Phase 3 | Pending |
-| TEST-07 | Phase 3 | Pending |
-| TEST-08 | Phase 3 | Pending |
-| TEST-09 | Phase 3 | Pending |
-| TEST-10 | Phase 3 | Pending |
-| TEST-11 | Phase 3 | Pending |
-| TEST-12 | Phase 3 | Pending |
-| TEST-13 | Phase 3 | Pending |
+| TEST-01 | Phase 3 | Complete |
+| TEST-02 | Phase 3 | Complete |
+| TEST-03 | Phase 3 | Complete |
+| TEST-04 | Phase 3 | Complete |
+| TEST-05 | Phase 3 | Complete |
+| TEST-06 | Phase 3 | Complete |
+| TEST-07 | Phase 3 | Complete |
+| TEST-08 | Phase 3 | Complete |
+| TEST-09 | Phase 3 | Complete |
+| TEST-10 | Phase 3 | Complete |
+| TEST-11 | Phase 3 | Complete |
+| TEST-12 | Phase 3 | Complete |
+| TEST-13 | Phase 3 | Complete |
 | HYG-01 | Phase 1 | Complete |
 | HYG-02 | Phase 1 | Complete |
 | HYG-03 | Phase 1 | Complete |
