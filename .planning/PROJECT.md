@@ -26,14 +26,14 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 - ✓ DB-connection footgun (`db.get_connection()` vs `app.db_utils.open_conn()`) closed via a structural AST-based pytest guard (`backend/tests/test_db_connection_guard.py`), plus a regression test pinning the seed-gate that already prevents default-ticker resurrection, plus corrected stale bug-claims in `backend/CLAUDE.md`/`db_utils.py`/`CONCERNS.md` — Validated in Phase 2
 - ✓ `GET /api/portfolio/history` bounded to 500 snapshots by default (`DEFAULT_HISTORY_LIMIT`), explicit `?limit=N` still overrides — Validated in Phase 2
 - ✓ Watchlist capped at 25 tickers, enforced once in `add_ticker_to_watchlist()`, applied uniformly to manual `POST /api/watchlist` and LLM-driven `watchlist_changes`; also fixed a pre-existing bug where the REST route 500'd instead of 400'ing on a service error — Validated in Phase 2
+- ✓ Frontend unit test coverage for all 13 previously-untested components/hooks (`MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`) — 134 new tests, including a regression test pinning the >264-tick array-mutation bug `PriceStreamContext` was built to fix. Production diff contained to a single 2-line export-only change in `PortfolioHeatmap.tsx`; zero refactors, zero new dependencies. Frontend suite: 5/5 → 18/18 files, 17 → 151 tests, all green; backend suite unaffected (208/208) — Validated in Phase 3
 
 ### Active
 
 <!-- This hardening milestone. -->
 
-- [ ] Frontend unit test coverage for currently-untested components/hooks (13 of 18 components have no test file: `MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`)
 - [ ] Verify the Docker build/run flow end-to-end (`docker build`, `docker run`, start/stop scripts, `.env` flow) actually works as PLAN.md documents
-- [ ] Keep the full test suite green (backend 208/208, frontend 17/17+) through all of the above
+- [ ] Keep the full test suite green (backend 208/208, frontend 151/151) through all of the above
 
 ### Out of Scope
 
@@ -66,6 +66,7 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 | Prioritize frontend test coverage, repo hygiene, DB footguns, and Docker verification | User selected all four gap categories from the codebase audit (`CONCERNS.md`) as priorities, aiming for a "green CI-equivalent bar" | — Pending |
 | DB-connection footgun fixed via a test-based structural guard (AST source scan), not a rename or runtime guard | Research found the resurrection bug the guard was meant to prevent no longer exists (seed-gate already blocks it); the guard remains valuable as defense-in-depth, keeping `get_connection()`'s "safe to call repeatedly" contract intact | ✓ Good — 208/208 backend tests, guard proven non-vacuous by an inserted-then-reverted violation |
 | `portfolio_snapshots` history capped via an API-side default limit (500) rather than DB pruning; `trades`/`chat_messages` left untouched | Call-graph analysis showed `trades` has no exposing route and `chat_messages` already defaults `limit=20` — only `portfolio_snapshots` had real unbounded exposure | ✓ Good — narrower, evidence-based scope; no data loss risk from pruning |
+| Frontend test coverage: mock `recharts` wholesale (not partial) and zero production refactors, even where the codebase's stated preferred pattern (prop-injection) would have made testing easier | jsdom can't lay out `ResponsiveContainer`; user chose to test 3 context-consuming components (`MainChart`/`Header`/`TickerTape`) as-is rather than refactor them for testability in a coverage-only phase | ✓ Good — 134 new tests, 151/151 frontend green, zero production drift beyond one 2-line export edit |
 
 ## Evolution
 
@@ -85,4 +86,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-07-29 after Phase 2 (Data Integrity Hardening) completion*
+*Last updated: 2026-07-30 after Phase 3 (Frontend Test Coverage) completion*
