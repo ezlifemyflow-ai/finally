@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim (completed 2026-07-28)
 - [x] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist (completed 2026-07-29)
-- [ ] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks
+- [x] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks (completed 2026-07-30)
 - [ ] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green
 
 ## Phase Details
@@ -91,7 +91,7 @@ Plans:
 
 **Wave 3** *(blocked on Waves 1-2)*
 
-- [ ] 03-07-PLAN.md — Full-suite gate (`npm test` 18 files / 0 failures + `npx tsc --noEmit`), phase invariant audit, and VALIDATION.md sign-off
+- [x] 03-07-PLAN.md — Full-suite gate (`npm test` 18 files / 0 failures + `npx tsc --noEmit`), phase invariant audit, and VALIDATION.md sign-off
 
 ### Phase 4: Deployment Verification & Quality Gate
 
@@ -117,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
-| 3. Frontend Test Coverage | 6/7 | In Progress|  |
+| 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
