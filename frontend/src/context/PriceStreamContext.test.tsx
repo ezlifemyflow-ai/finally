@@ -191,4 +191,69 @@ describe("PriceStreamContext", () => {
 
     expect(source.readyState).toBe(MockEventSource.CLOSED);
   });
+
+  describe("history volume regressions", () => {
+    function tick(price: number, t: number) {
+      act(() => {
+        MockEventSource.latest().emit({ AAPL: makeUpdate("AAPL", price, t) });
+      });
+    }
+
+    // Pins the array-mutation bug the current implementation exists to fix
+    // (PriceStreamContext.tsx lines 70-78, ROADMAP Phase 3 success criterion 2):
+    // the per-ticker history array is handed by reference straight into
+    // Recharts' `data` prop, and Recharts makes that live array
+    // non-extensible after roughly 264 in-place `.push()` calls -- at which
+    // point the next `.push()` throws and the whole stream dies. The provider
+    // must therefore build a FRESH array every tick instead of mutating the
+    // one it already handed out. `Object.preventExtensions` reproduces
+    // exactly what Recharts did, which is what makes this stronger than a
+    // bare "300 ticks, no crash" loop (a plain extensible array would let the
+    // buggy `.push()` implementation pass too).
+    it("never mutates a handed-out history array, even after it has been frozen non-extensible past 264 ticks", () => {
+      const { result } = renderStream();
+
+      for (let i = 0; i < 264; i++) tick(100 + i * 0.01, i);
+
+      const handedOut = result.current.getHistory("AAPL");
+      expect(handedOut).toHaveLength(264);
+      Object.preventExtensions(handedOut);
+
+      expect(() => {
+        for (let i = 264; i < 300; i++) tick(100 + i * 0.01, i);
+      }).not.toThrow();
+
+      expect(handedOut).toHaveLength(264);
+      expect(result.current.getHistory("AAPL")).toHaveLength(300);
+      expect(result.current.getHistory("AAPL")).not.toBe(handedOut);
+    });
+
+    it("caps history at 480 points, dropping the oldest first", () => {
+      const { result } = renderStream();
+
+      for (let i = 0; i < 500; i++) tick(100 + i, i);
+
+      const history = result.current.getHistory("AAPL");
+      expect(history).toHaveLength(480);
+      expect(history[0]!.price).toBe(120);
+      expect(history[479]!.price).toBe(599);
+    });
+
+    it("keeps the first point at exactly 480 ticks and drops it on the 481st (>= boundary, not >)", () => {
+      const { result } = renderStream();
+
+      for (let i = 0; i < 480; i++) tick(100 + i, i);
+
+      const atCap = result.current.getHistory("AAPL");
+      expect(atCap).toHaveLength(480);
+      expect(atCap[0]!.price).toBe(100);
+
+      tick(580, 480);
+
+      const pastCap = result.current.getHistory("AAPL");
+      expect(pastCap).toHaveLength(480);
+      expect(pastCap[0]!.price).toBe(101);
+      expect(pastCap[479]!.price).toBe(580);
+    });
+  });
 });
