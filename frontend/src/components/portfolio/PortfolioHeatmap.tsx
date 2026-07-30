@@ -23,7 +23,7 @@ interface TreemapContentProps {
   pnlPercent?: number;
 }
 
-function TreemapCell({ x = 0, y = 0, width = 0, height = 0, name, pnlPercent = 0 }: TreemapContentProps) {
+export function TreemapCell({ x = 0, y = 0, width = 0, height = 0, name, pnlPercent = 0 }: TreemapContentProps) {
   const showLabel = width > 44 && height > 28;
   const showPnl = width > 60 && height > 40;
   return (
@@ -60,7 +60,7 @@ function TreemapCell({ x = 0, y = 0, width = 0, height = 0, name, pnlPercent = 0
   );
 }
 
-function HeatmapTooltip({ active, payload }: { active?: boolean; payload?: { payload: CellDatum }[] }) {
+export function HeatmapTooltip({ active, payload }: { active?: boolean; payload?: { payload: CellDatum }[] }) {
   const entry = payload?.[0];
   if (!active || !entry) return null;
   const d = entry.payload;
