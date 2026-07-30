@@ -124,6 +124,15 @@ None - no external service configuration required.
 - `PortfolioHeatmap.test.tsx` can import `TreemapCell` and `HeatmapTooltip` directly. Reminder for that suite: render them inside an `<svg>` root, or jsdom will warn about SVG children in the HTML namespace.
 - Concern for wave 2 executors: `frontend/node_modules` will be missing in each fresh worktree. Link or install before running `npm test`.
 
+## Self-Check: PASSED
+
+- `frontend/src/test/rechartsStubs.tsx` — FOUND
+- `frontend/src/components/portfolio/PortfolioHeatmap.tsx` — FOUND
+- `.planning/phases/03-frontend-test-coverage/03-01-SUMMARY.md` — FOUND
+- Commit `2ba9584` — FOUND
+- Commit `5ec8bab` — FOUND
+- Working tree clean; no shared orchestrator artifacts (STATE.md, ROADMAP.md) modified.
+
 ---
 *Phase: 03-frontend-test-coverage*
 *Completed: 2026-07-30*
