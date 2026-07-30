@@ -86,8 +86,8 @@ Plans:
 
 **Wave 2** *(blocked on 03-01)*
 
-- [ ] 03-05-PLAN.md — Recharts-stubbed component tests: `Sparkline`, `PnlChart`, `PortfolioHeatmap` plus direct `TreemapCell`/`HeatmapTooltip` unit tests (TEST-09, TEST-05, TEST-06)
-- [ ] 03-06-PLAN.md — Context-driven component tests via `PriceStreamProvider`: `TickerTape`, `Header`, `MainChart` (TEST-07, TEST-04, TEST-01)
+- [x] 03-05-PLAN.md — Recharts-stubbed component tests: `Sparkline`, `PnlChart`, `PortfolioHeatmap` plus direct `TreemapCell`/`HeatmapTooltip` unit tests (TEST-09, TEST-05, TEST-06)
+- [x] 03-06-PLAN.md — Context-driven component tests via `PriceStreamProvider`: `TickerTape`, `Header`, `MainChart` (TEST-07, TEST-04, TEST-01)
 
 **Wave 3** *(blocked on Waves 1-2)*
 
@@ -117,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
-| 3. Frontend Test Coverage | 4/7 | In Progress|  |
+| 3. Frontend Test Coverage | 6/7 | In Progress|  |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
