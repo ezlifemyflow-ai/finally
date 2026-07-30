@@ -858,26 +858,29 @@ only; it introduces no runtime code path, no network surface, no user input hand
 | A3 | Real timers with a short `pollIntervalMs` will stay non-flaky in CI as well as locally | Pattern 3 | Low — verified locally (hook suite 406ms). If flake appears, switch that one test to `vi.useFakeTimers()`; D-01 leaves this to discretion. |
 | A4 | React 19's `ReactElement<P = unknown>` (rather than an `@types/react` quirk) is the root cause of TS2698 | Pitfall 1 / State of the Art | Very low — the error and the fix were both verified empirically; only the *explanation* is from training knowledge. The fix is what matters. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Should `PriceStreamContext.test.tsx` also assert `source.close()` on unmount?**
+1. **RESOLVED — Should `PriceStreamContext.test.tsx` also assert `source.close()` on unmount?**
    - What we know: the effect returns `() => source.close()` and `MockEventSource.close()` sets `readyState = CLOSED`.
    - What's unclear: nothing blocking — `MockEventSource` exposes everything needed
      (`unmount(); expect(MockEventSource.latest().readyState).toBe(MockEventSource.CLOSED)`).
    - Recommendation: include it. D-03's rigor bar implies covering the cleanup path, and it costs three lines.
+   - Resolution: implemented verbatim in `03-04-PLAN.md` Task 1.
 
-2. **How exhaustively should `TickerTape`'s formatting be asserted given the ×2 duplication?**
+2. **RESOLVED — How exhaustively should `TickerTape`'s formatting be asserted given the ×2 duplication?**
    - What we know: `getAllByText(...)` works and `toHaveLength(2)` is a meaningful assertion about the marquee contract.
    - What's unclear: whether asserting arrow glyphs (`▲`/`▼`/`·`) per direction is over-testing.
    - Recommendation: assert the duplication contract once explicitly, then scope remaining assertions to the first half
      of `.marquee-track` — this keeps direction/colour coverage without doubling every expectation.
+   - Resolution: implemented verbatim in `03-06-PLAN.md` Task 1.
 
-3. **Does the phase want a coverage threshold added to `vitest.config.ts`?**
+3. **RESOLVED — Does the phase want a coverage threshold added to `vitest.config.ts`?**
    - What we know: `.planning/codebase/TESTING.md` flags "no coverage threshold enforcement" as a gap; no requirement
      (TEST-01…13, QUAL-02) asks for one, and `@vitest/coverage-v8` is **not** installed.
    - What's unclear: whether the milestone's "demonstrably solid" Core Value implies gating.
    - Recommendation: **do not add it.** It would require a new dependency (contradicting the zero-install property and
      this phase's strongest supply-chain control) and is not in any requirement. Note it as a follow-up instead.
+   - Resolution: no plan modifies `vitest.config.ts` or adds `@vitest/coverage-v8` — honored as a deferred follow-up.
 
 ## Sources
 
