@@ -79,10 +79,10 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 03-01-PLAN.md — Shared `frontend/src/test/rechartsStubs.tsx` stub module plus the export-only edit to `PortfolioHeatmap.tsx` (prerequisites for TEST-01/05/06/09)
-- [ ] 03-02-PLAN.md — Pure-prop component tests: `ConnectionDot`, `ChatMessageBubble`, `TradeBar` (TEST-03, TEST-02, TEST-08)
-- [ ] 03-03-PLAN.md — REST hook tests via `vi.mock("@/lib/api")`: `usePortfolio`, `usePortfolioHistory`, `useWatchlist` (TEST-11, TEST-12, TEST-13)
-- [ ] 03-04-PLAN.md — `PriceStreamContext` coverage including the >264-tick array-mutation regression and the 480-point cap (TEST-10)
+- [x] 03-01-PLAN.md — Shared `frontend/src/test/rechartsStubs.tsx` stub module plus the export-only edit to `PortfolioHeatmap.tsx` (prerequisites for TEST-01/05/06/09)
+- [x] 03-02-PLAN.md — Pure-prop component tests: `ConnectionDot`, `ChatMessageBubble`, `TradeBar` (TEST-03, TEST-02, TEST-08)
+- [x] 03-03-PLAN.md — REST hook tests via `vi.mock("@/lib/api")`: `usePortfolio`, `usePortfolioHistory`, `useWatchlist` (TEST-11, TEST-12, TEST-13)
+- [x] 03-04-PLAN.md — `PriceStreamContext` coverage including the >264-tick array-mutation regression and the 480-point cap (TEST-10)
 
 **Wave 2** *(blocked on 03-01)*
 
@@ -117,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
-| 3. Frontend Test Coverage | 0/7 | Planned | - |
+| 3. Frontend Test Coverage | 4/7 | In Progress|  |
 | 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
