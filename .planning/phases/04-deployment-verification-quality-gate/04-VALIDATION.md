@@ -304,7 +304,227 @@ CONTEXT.md D-03 the Massive branch is verified by code inspection only (no Massi
 available in this environment) and that limitation is to be documented explicitly, not silently
 skipped. Maps to **ROADMAP success criterion 4**.
 
-_Pending — recorded by plan 04-03._
+**Recorded by plan 04-03 on 2026-07-31.** Three of the four states were exercised against live
+containers built from the `finally:latest` image DEPLOY-01 produced (no rebuild). The fourth (Massive)
+is inspection-only, for the reason documented at the end of this section.
+
+> **Secret handling.** `OPENROUTER_API_KEY` is referred to **by name only** anywhere in this section.
+> No `.env` contents, no `docker inspect` output, and no `env` dump appears here or was ever run.
+> The only credential *value* recorded below is the literal placeholder `unused-in-mock-mode`, which
+> is deliberately invalid and is the negative control for the `LLM_MOCK=true` row.
+
+### Env-state matrix
+
+| Env state | Verification depth | Command | Result | Status |
+|-----------|--------------------|---------|--------|--------|
+| **1. Simulator default** — `MASSIVE_API_KEY` empty, no `--env-file` | **live-tested** | `docker exec finally-env sh -c 'cd /app/backend && ./.venv/bin/python -c "from app.market import PriceCache, create_market_data_source; print(type(create_market_data_source(PriceCache())).__name__)"'` | `SimulatorDataSource` — and prices genuinely move: AAPL `183.88` → `175.68` and NFLX `600.95` → `580.93` across two `GET /api/watchlist` reads ~2 min apart; two SSE `data:` frames ~501 ms apart each carrying `price` **and** `previous_price` | ✓ PASS |
+| **2. `LLM_MOCK=true`** — with `OPENROUTER_API_KEY=unused-in-mock-mode` | **live-tested** | `curl -s -X POST -H "Content-Type: application/json" -d '{"message":"how is my portfolio doing?"}' http://localhost:8000/api/chat` | `200 application/json` — `{"message":"[mock] Portfolio snapshot: $10,000.00 total value ($10,000.00 cash available). You hold no open positions yet. Watching 10 ticker(s). Ask me to buy or sell a ticker, or add/remove one from your watchlist, and I'll do it.","trades":[],"watchlist_changes":[]}`; byte-identical on repeat; `{"message":"buy AAPL"}` → one `executed` AAPL buy of `5.0` | ✓ PASS |
+| **3. Real LLM** — `OPENROUTER_API_KEY` set from `.env`, `LLM_MOCK` unset | **live-tested once** (deliberate one-time manual exception, D-03) | `curl -s -X POST -H "Content-Type: application/json" -d '{"message":"In one sentence, what is my current cash balance?"}' http://localhost:8000/api/chat` | `HTTP_STATUS=200` — `{"message":"Your current cash balance is $10,000.00.","trades":[],"watchlist_changes":[]}`. Not `[mock]`-prefixed; does **not** contain `Sorry, I had trouble understanding the response from the AI model`. Precondition `LLM_MOCK=[<unset>]` confirmed first | ✓ PASS |
+| **4. Massive** — `MASSIVE_API_KEY` set and non-empty | **code inspection only — not live-tested** | read of `backend/app/market/factory.py:24-31`, `backend/app/market/massive_client.py:17-79`, `backend/app/market/interface.py:8-57` | `factory.py:24` reads `os.environ.get("MASSIVE_API_KEY", "").strip()`; `:26-28` — non-empty → `logger.info("Market data source: Massive API (real data)")` then `return MassiveDataSource(api_key=api_key, price_cache=price_cache)`; `:29-31` — empty/unset → `logger.info("Market data source: GBM Simulator")` then `return SimulatorDataSource(price_cache=price_cache)`. `MassiveDataSource` subclasses the same `MarketDataSource` ABC | ⚠ INSPECTED (see limitation below) |
+
+### Containers under test
+
+Two throwaway containers, both from `finally:latest` (`docker images finally` → `finally:latest
+7da465e8a6a2 885MB`). Names chosen so they cannot collide with the user's `finally` container or the
+`finally-data` volume:
+
+```
+# States 1 + 2 (independent variables, so one container satisfies both).
+# NOTE: no --env-file at all -- the real key never entered this container.
+docker run -d --name finally-env -p 8000:8000 \
+  -e LLM_MOCK=true -e OPENROUTER_API_KEY=unused-in-mock-mode -e MASSIVE_API_KEY= \
+  -v finally-env-data:/app/db finally
+```
+→ `257220eeaecc8de6feed50f497d7c466a39f62104dc1cb0d621ade75a868b254`
+
+```
+# State 3 only, started after finally-env was destroyed (port 8000 reuse).
+docker run -d --name finally-real -p 8000:8000 \
+  --env-file <repo-root>/.env -v finally-real-data:/app/db finally
+```
+→ `baad60d196699915893ef54dfe6781baa109eb87fc3b81846ca4daec3a120649`
+
+Readiness was polled, not slept on: `curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/health`
+→ `200` (for `finally-real`, the first poll returned `000` — connection refused, still booting — and the
+second returned `200`).
+
+`.env` shape was confirmed without reading any value: `grep -oE '^[A-Z_]+' .env` → `OPENROUTER_API_KEY`
+(one line, nothing else). So `--env-file .env` with no `-e` override *is* the documented
+simulator-default / real-LLM state; nothing needed editing to reach it, and `.env` was not modified.
+
+### State 1 — simulator default (live)
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| The branch **input** is genuinely empty (`-e MASSIVE_API_KEY=` sets it to the empty string, which exercises `factory.py`'s `.strip()`-falsy path) | `docker exec finally-env sh -c 'echo "MASSIVE_API_KEY is [${MASSIVE_API_KEY-<unset>}]"; echo "MASSIVE_API_KEY length: ${#MASSIVE_API_KEY}"'` | `MASSIVE_API_KEY is []` / `MASSIVE_API_KEY length: 0` | ✓ PASS |
+| The branch **output** — which source the running container actually selects | `docker exec finally-env sh -c 'cd /app/backend && ./.venv/bin/python -c "from app.market import PriceCache, create_market_data_source; print(type(create_market_data_source(PriceCache())).__name__)"'` | `SimulatorDataSource` | ✓ PASS |
+| Same probe under the **real** `.env` (i.e. the user's actual default config, `MASSIVE_API_KEY` absent entirely) | `docker exec finally-real sh -c '...create_market_data_source...'` and `docker exec finally-real sh -c 'echo "MASSIVE_API_KEY=[${MASSIVE_API_KEY:-<unset>}]"'` | `SimulatorDataSource`; `MASSIVE_API_KEY=[<unset>]` | ✓ PASS |
+| Prices are genuinely **moving**, not a static table | `curl -s http://localhost:8000/api/watchlist` twice | read 1 → `AAPL 183.88`, `NFLX 600.95`, `NVDA 800.87`, `MSFT 420.0`; read 2 → `AAPL 175.68`, `NFLX 580.93`, `NVDA 801.03`, `MSFT 420.01`. AAPL moved −4.46% and NFLX −3.33% between reads — consistent with the simulator's documented occasional 2–5% "event" moves (PLAN.md §6) on top of sub-cent GBM drift | ✓ PASS |
+| Ten default tickers seeded on the fresh throwaway volume | `curl -s http://localhost:8000/api/watchlist` | `AAPL, AMZN, GOOGL, JPM, META, MSFT, NFLX, NVDA, TSLA, V` | ✓ PASS |
+| SSE tick shape carries `previous_price` alongside `price` | `curl -sN --max-time 6 http://localhost:8000/api/stream/prices \| head -6` | see the two verbatim frames below | ✓ PASS |
+
+Two consecutive `data:` frames, verbatim (truncated at ~340 chars each for readability; the `retry: 1000`
+directive preceded them):
+
+```
+data: {"AAPL": {"ticker": "AAPL", "price": 175.57, "previous_price": 175.58, "timestamp": 1785501938.1039834, "change": -0.01, "change_percent": -0.0057, "direction": "down"}, "AMZN": {"ticker": "AMZN", "price": 184.9, "previous_price": 184.88, "timestamp": 1785501938.1040184, "change": 0.02, "change_percent": 0.0108, "direction": "up"}, "GOOGL": {"ticker": "GOOGL", "price": 175.13, ...
+
+data: {"AAPL": {"ticker": "AAPL", "price": 175.58, "previous_price": 175.57, "timestamp": 1785501938.6052423, "change": 0.01, "change_percent": 0.0057, "direction": "up"}, "AMZN": {"ticker": "AMZN", "price": 184.9, "previous_price": 184.9, "timestamp": 1785501938.6052706, "change": 0.0, "change_percent": 0.0, "direction": "flat"}, "GOOGL": {"ticker": "GOOGL", "price": 175.13, ...
+```
+
+The two frames are `1785501938.1040` → `1785501938.6052` = **501 ms** apart (the documented ~500 ms
+cadence), AAPL's `price`/`previous_price` pair inverts between them (`175.57`/`175.58` → `175.58`/`175.57`),
+and `direction` flips `down` → `up`. This is a live GBM stream, not one cached snapshot replayed.
+
+### State 2 — `LLM_MOCK=true` (live)
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| The branch input is set | `docker exec finally-env sh -c 'echo "LLM_MOCK is [${LLM_MOCK-<unset>}]"'` | `LLM_MOCK is [true]` | ✓ PASS |
+| **Negative control**: the only OpenRouter credential in this container is a deliberately invalid placeholder | `docker exec finally-env sh -c 'echo "OPENROUTER_API_KEY is [${OPENROUTER_API_KEY-<unset>}]"'` | `OPENROUTER_API_KEY is [unused-in-mock-mode]` | ✓ PASS |
+| Canned-summary branch: 200, `[mock]` prefix, **both** action arrays empty | `curl -s -X POST -H "Content-Type: application/json" -d '{"message":"how is my portfolio doing?"}' http://localhost:8000/api/chat` | `200 application/json` — `{"message":"[mock] Portfolio snapshot: $10,000.00 total value ($10,000.00 cash available). You hold no open positions yet. Watching 10 ticker(s). Ask me to buy or sell a ticker, or add/remove one from your watchlist, and I'll do it.","trades":[],"watchlist_changes":[]}` | ✓ PASS |
+| **Determinism**: the identical request returns a byte-identical `message` | the same `curl`, re-issued with **no trade in between** | identical string, character for character (verified across three issues of the same request — two body captures plus one status-code capture) | ✓ PASS |
+| Action path still drives **real** trade execution under mock mode | `curl -s -X POST -H "Content-Type: application/json" -d '{"message":"buy AAPL"}' http://localhost:8000/api/chat` | `{"message":"[mock] Buying 5 shares of AAPL as requested.","trades":[{"ticker":"AAPL","side":"buy","quantity":5.0,"price":175.6,"status":"executed","error":null}],"watchlist_changes":[]}` — exactly one entry, ticker `AAPL`, side `buy`, quantity `5.0` (= `MOCK_TRADE_QUANTITY`), status `executed` | ✓ PASS |
+| The mock trade really hit the DB (not short-circuited) | `curl -s http://localhost:8000/api/portfolio` | `{"cash_balance":9122.0,"positions":[{"ticker":"AAPL","quantity":5.0,"avg_cost":175.6,...}],"total_value":10000.3}` — and `10000.0 − 5 × 175.6 = 9122.0` exactly | ✓ PASS |
+
+**Why this proves "no network call was made."** The container held **no** valid OpenRouter credential —
+only the literal string `unused-in-mock-mode`, and it was started with no `--env-file` at all, so the
+real key from `.env` was never present in its environment. If the mock branch had *not* been taken,
+`call_llm` would have attempted a real OpenRouter request with that invalid key, raised
+`LLMResponseError`, and `app/api/chat.py` would have returned HTTP 200 carrying the canned
+`Sorry, I had trouble understanding the response from the AI model` fallback. Receiving a
+`[mock]`-prefixed, portfolio-accurate, byte-reproducible response under that condition is only possible
+if no network call was attempted. The determinism assertion is valid specifically because no trade was
+executed between the repeated requests — the canned summary is built from the *real* portfolio context,
+so a trade in between would legitimately change the string (as the `9122.0` row above then did).
+
+### State 3 — real OpenRouter/Cerebras call (live, exactly once)
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| Precondition: `LLM_MOCK` genuinely unset inside the container (`.env` carries no `LLM_MOCK` line, and no `-e` override was passed) | `docker exec finally-real sh -c 'echo "LLM_MOCK=[${LLM_MOCK:-<unset>}]"'` | `LLM_MOCK=[<unset>]` — so `_llm_mock_enabled()` returns `False` and the real branch is taken | ✓ PASS |
+| Key present, value never printed | `docker exec finally-real sh -c 'echo "OPENROUTER_API_KEY set: $([ -n "$OPENROUTER_API_KEY" ] && echo yes \|\| echo no)"'` | `OPENROUTER_API_KEY set: yes` | ✓ PASS |
+| HTTP status | `curl -s -w '\nHTTP_STATUS=%{http_code}\n' -X POST -H "Content-Type: application/json" -d '{"message":"In one sentence, what is my current cash balance?"}' http://localhost:8000/api/chat` | `HTTP_STATUS=200` | ✓ PASS |
+| Response is **not** the mock branch | same call | `{"message":"Your current cash balance is $10,000.00.","trades":[],"watchlist_changes":[]}` — does **not** begin with `[mock]`, and is a genuine one-sentence answer; the mock's canned branch would instead have returned the recognizable multi-sentence `[mock] Portfolio snapshot: ...` string shown in State 2 | ✓ PASS |
+| Response is **not** the LLM-failure fallback | same call | the `message` does **not** contain `Sorry, I had trouble understanding the response from the AI model` | ✓ PASS |
+| Response is non-empty and substantively responsive | same call | `Your current cash balance is $10,000.00.` — it reports the exact `cash_balance` the portfolio context supplied (`10000.0`), and it honored the "in one sentence" instruction, so the model actually read and reasoned over the injected context | ✓ PASS |
+| No provider/parse error server-side | `docker logs --tail 40 finally-real` | `INFO: Started server process [41]` / `INFO: Application startup complete.` / `INFO: Uvicorn running on http://0.0.0.0:8000` / `INFO: 172.17.0.1:54582 - "GET /api/health HTTP/1.1" 200 OK` / `INFO: 172.17.0.1:51384 - "POST /api/chat HTTP/1.1" 200 OK` — **no `LLMResponseError`, no traceback**, and no key material | ✓ PASS |
+| **Exactly one** real call was made | the same log excerpt | exactly one `POST /api/chat` line in the container's entire access log | ✓ PASS |
+| No unintended auto-executed trade (threat T-04-14) | `curl -s http://localhost:8000/api/portfolio` after the call | `{"cash_balance":10000.0,"positions":[],"total_value":10000.0}` — untouched; the prompt was a read-only question and the model returned empty `trades`/`watchlist_changes` | ✓ PASS |
+
+**This was a one-time manual verification. It was NOT added to any automated test suite.** It is the
+deliberate exception CONTEXT.md D-03 authorizes, and it does not change the project's standing position
+(`PROJECT.md` constraints, `backend/CLAUDE.md` "LLM / Chat API") that the real LLM network path stays
+excluded from `pytest`/`vitest`/Playwright for cost and determinism reasons. The call was issued once
+and was **not** repeated "to confirm"; the throwaway container and its volume were destroyed immediately
+afterwards.
+
+### State 4 — Massive path (code inspection only)
+
+`backend/app/market/factory.py`, in full, is the entire selection surface:
+
+```python
+# backend/app/market/factory.py:24-31
+api_key = os.environ.get("MASSIVE_API_KEY", "").strip()
+
+if api_key:
+    logger.info("Market data source: Massive API (real data)")
+    return MassiveDataSource(api_key=api_key, price_cache=price_cache)
+else:
+    logger.info("Market data source: GBM Simulator")
+    return SimulatorDataSource(price_cache=price_cache)
+```
+
+| Claim | Evidence | Depth |
+|-------|----------|-------|
+| The key is read from the environment and whitespace-stripped, so `"   "` counts as absent | `factory.py:24` — `os.environ.get("MASSIVE_API_KEY", "").strip()` | inspection |
+| Non-empty → real data source, constructed with the key and the shared cache | `factory.py:26-28` | inspection |
+| Empty/unset → simulator | `factory.py:29-31` | **inspection + live** (State 1 above ran this exact else-branch inside a container and got `SimulatorDataSource`) |
+| `MassiveDataSource` satisfies the same contract every downstream consumer depends on, so SSE streaming, the price cache, portfolio valuation, and watchlist add/remove are all source-agnostic | `massive_client.py:17` — `class MassiveDataSource(MarketDataSource)`; it implements all five abstract members of `interface.py`'s ABC (`start` :41, `stop` :55, `add_ticker` :66, `remove_ticker` :72, `get_tickers` :78), and writes prices through the same `PriceCache.update(...)` call at `:104` | inspection |
+| The branch selection itself is unit-tested (with a fake key, no network) | `backend/tests/market/test_factory.py` — `test_creates_massive_when_api_key_set`, `test_massive_receives_api_key`, `test_massive_receives_cache`, plus three simulator-side cases covering unset / empty / whitespace | inspection (covered by QUAL-01's 208-passing suite) |
+| Massive REST response parsing, polling, error tolerance, and ticker lifecycle are unit-tested against a mocked `RESTClient` | `backend/tests/market/test_massive.py` — 13 tests incl. `test_poll_updates_cache`, `test_malformed_snapshot_skipped`, `test_api_error_does_not_crash`, `test_timestamp_conversion` | inspection (covered by QUAL-01's 208-passing suite) |
+
+### Documented limitation: the Massive path
+
+**No Massive/Polygon API key exists in this environment**, so the `MassiveDataSource` branch was **not
+exercised at runtime** — no container in this phase ever ran with a non-empty `MASSIVE_API_KEY`, and no
+request was ever made to the Massive/Polygon API.
+
+What was verified instead, and how:
+
+- The **selection logic** was read line by line and is quoted verbatim above with
+  `backend/app/market/factory.py:24-31` line references. It is a two-branch conditional on one
+  environment variable — there is no hidden third path.
+- The **sibling branch of that same conditional was confirmed live**, twice, inside two different
+  running containers (`finally-env` with `MASSIVE_API_KEY=""`, `finally-real` with it entirely unset),
+  both returning `SimulatorDataSource`. So half of this two-branch conditional carries direct runtime
+  evidence; only the Massive half is inspection-only.
+- The **contract conformance** of `MassiveDataSource` was verified against `interface.py`'s
+  `MarketDataSource` ABC member by member, so this section states what the untested branch *would do*,
+  not merely that a branch exists.
+- Both the **branch selection** and the **Massive client's parsing/polling behavior** are covered by
+  existing unit tests (`tests/market/test_factory.py`, `tests/market/test_massive.py`) that are part of
+  the 208-passing backend suite QUAL-01 recorded. What remains unverified is strictly the *live network
+  leg* to Polygon's servers.
+
+**This is a stated limitation, not a skipped check, and no assertion anywhere in this phase was relaxed
+to accommodate it.** The three states that *could* be live-tested were live-tested, at full strength:
+the mock state was proven with an invalid-key negative control rather than a bare `[mock]` string match,
+and the real-LLM state was required to clear both the mock branch *and* the HTTP-200 failure fallback.
+
+CONTEXT.md **D-03** is the decision that scoped it this way, and CONTEXT.md's Deferred Ideas records
+that testing the real Massive/Polygon path live is **deferred indefinitely** — not merely postponed to
+a later phase of this milestone — because it depends on obtaining a credential that is out of scope for
+the project as currently constrained.
+
+### Carry-forward deviation: the `Market data source:` startup log line (from plan 04-02)
+
+This plan's original acceptance criterion expected `docker logs finally-env` to contain the literal
+`Market data source: GBM Simulator` line. It does **not**, and plan 04-02 had already established why:
+the `logger.info(...)` call exists at `backend/app/market/factory.py:30`, but uvicorn's default logging
+config does not enable propagation for application-module loggers at INFO, so no `app.market.factory`
+record reaches the container's stdout. Confirmed again here — `finally-env`'s complete log is:
+
+```
+   Building finally-backend @ file:///app/backend
+      Built finally-backend @ file:///app/backend
+Uninstalled 1 package in 3ms
+Installed 1 package in 0.58ms
+INFO:     Started server process [41]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     172.17.0.1:36900 - "GET /api/health HTTP/1.1" 200 OK
+```
+
+The assertion was **not relaxed and not dropped** — it was replaced with the strictly stronger
+in-container `create_market_data_source()` probe recorded in State 1, which interrogates the running
+container's actual behavior instead of trusting a log string, plus a direct check of the branch's
+*input* (`MASSIVE_API_KEY` length `0`). Per plan 04-02's analysis this is an **observability gap, not a
+defect**: the app behaves exactly as `planning/PLAN.md` §5 specifies, no PLAN.md contract requires the
+line to be visible, and fixing it would mean editing `backend/app/main.py`'s logging setup — application
+source, outside this plan's scope guard, which would trigger plan 04-04's re-verification gate for a
+purely cosmetic change.
+
+### Inline fixes
+
+**No defects found.** All three live-testable `.env` states behaved exactly as `planning/PLAN.md` §5,
+`backend/CLAUDE.md`, and `backend/app/llm/mock.py`'s docstring document, on the first attempt. The
+CONTEXT.md D-01 fix-inline path was never triggered for DEPLOY-04, and **no file under `backend/app`,
+`backend/db`, or `frontend/src` was modified by this plan** — so plan 04-04 does not need to re-verify
+QUAL-01/QUAL-02 on account of plan 04-03. `.env`, `.env.example`, `docker-compose.yml`, `Dockerfile`,
+and `scripts/*.ps1` are likewise untouched (`git diff -- .env .env.example docker-compose.yml` → no
+output).
+
+### Cleanup — no temporary artifact leaked
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| `finally-env` container + volume removed | `docker rm -f finally-env`; `docker volume rm finally-env-data` | `finally-env`; `finally-env-data` | ✓ PASS |
+| `finally-real` container + volume removed | `docker rm -f finally-real`; `docker volume rm finally-real-data` | `finally-real`; `finally-real-data` | ✓ PASS |
+| No throwaway container survives | `docker ps -a --format "{{.Names}}"` | `prelegal-frontend-1` / `prelegal-backend-1` / `kanban-studio` / `keen_mayer` — identical to the DEPLOY-01 before-state; no `finally-env`, no `finally-real` | ✓ PASS |
+| No throwaway volume survives | `docker volume ls --format "{{.Name}}"` | `finally-data` (only) | ✓ PASS |
+| **The user's real `finally-data` volume was never touched** | `docker volume ls` before vs. after | present before, present after. No container named `finally` was created, no `docker volume prune`, no `docker system prune`, and no `docker rm -v` against `finally` was run at any point by this plan | ✓ PASS |
 
 ---
 
