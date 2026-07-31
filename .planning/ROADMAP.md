@@ -113,7 +113,7 @@ Plans are fully sequential: each writes into the shared evidence artifact `04-VA
 Plans:
 **Wave 1**
 
-- [ ] 04-01-PLAN.md — Host-side quality baseline: full backend pytest + ruff, full frontend vitest + `tsc --noEmit`, zero lockfile drift; creates `04-VALIDATION.md` with all six requirement sections (QUAL-01, QUAL-02)
+- [x] 04-01-PLAN.md — Host-side quality baseline: full backend pytest + ruff, full frontend vitest + `tsc --noEmit`, zero lockfile drift; creates `04-VALIDATION.md` with all six requirement sections (QUAL-01, QUAL-02)
 
 **Wave 2** *(blocked on 04-01)*
 
@@ -137,4 +137,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
-| 4. Deployment Verification & Quality Gate | 0/4 | Not started | - |
+| 4. Deployment Verification & Quality Gate | 1/4 | In Progress|  |
