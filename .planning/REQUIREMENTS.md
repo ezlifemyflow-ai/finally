@@ -44,8 +44,8 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 ### Quality Bar
 
-- [ ] **QUAL-01**: Full backend test suite passes (192/192 baseline maintained through every change in this milestone)
-- [ ] **QUAL-02**: Full frontend test suite passes, including all new coverage added under TEST-01 through TEST-13
+- [x] **QUAL-01**: Full backend test suite passes (192/192 baseline maintained through every change in this milestone)
+- [x] **QUAL-02**: Full frontend test suite passes, including all new coverage added under TEST-01 through TEST-13
 
 ## v2 Requirements
 
@@ -84,8 +84,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DEPLOY-02 | Phase 4 | Pending |
 | DEPLOY-03 | Phase 4 | Pending |
 | DEPLOY-04 | Phase 4 | Pending |
-| QUAL-01 | Phase 4 | Pending |
-| QUAL-02 | Phase 4 | Pending |
+| QUAL-01 | Phase 4 | Complete |
+| QUAL-02 | Phase 4 | Complete |
 
 **Coverage:**
 - v1 requirements: 25 total
