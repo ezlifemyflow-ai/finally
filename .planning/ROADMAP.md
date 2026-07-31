@@ -121,7 +121,7 @@ Plans:
 
 **Wave 3** *(blocked on 04-02)*
 
-- [ ] 04-03-PLAN.md — `.env` matrix at D-03 depths: simulator-default and `LLM_MOCK=true` live, one real OpenRouter call live, Massive branch by inspection with its limitation documented (DEPLOY-04)
+- [x] 04-03-PLAN.md — `.env` matrix at D-03 depths: simulator-default and `LLM_MOCK=true` live, one real OpenRouter call live, Massive branch by inspection with its limitation documented (DEPLOY-04)
 
 **Wave 4** *(blocked on 04-03)*
 
@@ -137,4 +137,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
-| 4. Deployment Verification & Quality Gate | 2/4 | In Progress|  |
+| 4. Deployment Verification & Quality Gate | 3/4 | In Progress|  |
