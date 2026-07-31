@@ -113,6 +113,18 @@ None — no external service configuration required. This plan is host-side only
 - `04-VALIDATION.md` is committed with DEPLOY-01/02 slots ready for 04-02, DEPLOY-04 for 04-03, and DEPLOY-03 plus the `## Sign-Off` replacement for 04-04.
 - **Note for 04-02 onward:** Docker Desktop was not exercised by this plan. The `finally` image, the `finally` container, and the `finally-data` volume are in whatever state the host left them; 04-02 should probe that state before asserting idempotency.
 
+## Self-Check: PASSED
+
+| Claim | Check | Result |
+|-------|-------|--------|
+| `04-VALIDATION.md` created | `test -f .planning/phases/04-deployment-verification-quality-gate/04-VALIDATION.md` | FOUND |
+| `04-01-SUMMARY.md` created | `test -f .planning/phases/04-deployment-verification-quality-gate/04-01-SUMMARY.md` | FOUND |
+| Task 2 commit exists | `git log --oneline` | FOUND `f558217` |
+| Summary commit exists | `git log --oneline` | FOUND `2822390` |
+| No `04-VERIFICATION.md` created | `ls` of the phase directory | absent (correct — reserved for `gsd-verifier`) |
+| No stray working-tree changes | `git status --short` | empty |
+| No source/manifest/lockfile touched | `git diff --name-only 4f63de5..HEAD` | only the two `.planning/` docs above |
+
 ---
 *Phase: 04-deployment-verification-quality-gate*
 *Completed: 2026-07-31*
