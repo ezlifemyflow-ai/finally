@@ -106,7 +106,26 @@ Plans:
   4. The `.env` flow works end-to-end: the simulator runs by default with no `MASSIVE_API_KEY` set, `LLM_MOCK=true` produces deterministic mock chat responses, and `OPENROUTER_API_KEY` is used for real LLM calls when present and `LLM_MOCK` is unset
   5. Full backend pytest suite (192+/192) and full frontend vitest suite pass together as the final combined baseline for this milestone
 
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans are fully sequential: each writes into the shared evidence artifact `04-VALIDATION.md`, and every Docker-touching plan competes for the same container name, host port 8000, and daemon state.
+
+Plans:
+**Wave 1**
+
+- [ ] 04-01-PLAN.md — Host-side quality baseline: full backend pytest + ruff, full frontend vitest + `tsc --noEmit`, zero lockfile drift; creates `04-VALIDATION.md` with all six requirement sections (QUAL-01, QUAL-02)
+
+**Wave 2** *(blocked on 04-01)*
+
+- [ ] 04-02-PLAN.md — `docker build` of the multi-stage image, then a fresh-volume container proving static export + every documented `/api/*` route + SSE on port 8000 and the $10k / 10-ticker self-seed (DEPLOY-01, DEPLOY-02)
+
+**Wave 3** *(blocked on 04-02)*
+
+- [ ] 04-03-PLAN.md — `.env` matrix at D-03 depths: simulator-default and `LLM_MOCK=true` live, one real OpenRouter call live, Massive branch by inspection with its limitation documented (DEPLOY-04)
+
+**Wave 4** *(blocked on 04-03)*
+
+- [ ] 04-04-PLAN.md — Double-run idempotency of `start_windows.ps1`/`stop_windows.ps1`, volume-persistence check across a stop/start cycle, `.sh`-twin divergence resolution, cleanup audit and final sign-off (DEPLOY-03)
 
 ## Progress
 
@@ -118,4 +137,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
-| 4. Deployment Verification & Quality Gate | 0/TBD | Not started | - |
+| 4. Deployment Verification & Quality Gate | 0/4 | Not started | - |
