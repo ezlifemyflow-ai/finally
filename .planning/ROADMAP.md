@@ -117,7 +117,7 @@ Plans:
 
 **Wave 2** *(blocked on 04-01)*
 
-- [ ] 04-02-PLAN.md — `docker build` of the multi-stage image, then a fresh-volume container proving static export + every documented `/api/*` route + SSE on port 8000 and the $10k / 10-ticker self-seed (DEPLOY-01, DEPLOY-02)
+- [x] 04-02-PLAN.md — `docker build` of the multi-stage image, then a fresh-volume container proving static export + every documented `/api/*` route + SSE on port 8000 and the $10k / 10-ticker self-seed (DEPLOY-01, DEPLOY-02)
 
 **Wave 3** *(blocked on 04-02)*
 
@@ -137,4 +137,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
-| 4. Deployment Verification & Quality Gate | 1/4 | In Progress|  |
+| 4. Deployment Verification & Quality Gate | 2/4 | In Progress|  |
