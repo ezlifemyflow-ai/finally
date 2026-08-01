@@ -27,13 +27,15 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 - ✓ `GET /api/portfolio/history` bounded to 500 snapshots by default (`DEFAULT_HISTORY_LIMIT`), explicit `?limit=N` still overrides — Validated in Phase 2
 - ✓ Watchlist capped at 25 tickers, enforced once in `add_ticker_to_watchlist()`, applied uniformly to manual `POST /api/watchlist` and LLM-driven `watchlist_changes`; also fixed a pre-existing bug where the REST route 500'd instead of 400'ing on a service error — Validated in Phase 2
 - ✓ Frontend unit test coverage for all 13 previously-untested components/hooks (`MainChart`, `ChatMessageBubble`, `ConnectionDot`, `Header`, `PnlChart`, `PortfolioHeatmap`, `TickerTape`, `TradeBar`, `Sparkline`, `PriceStreamContext`, `usePortfolio`, `usePortfolioHistory`, `useWatchlist`) — 134 new tests, including a regression test pinning the >264-tick array-mutation bug `PriceStreamContext` was built to fix. Production diff contained to a single 2-line export-only change in `PortfolioHeatmap.tsx`; zero refactors, zero new dependencies. Frontend suite: 5/5 → 18/18 files, 17 → 151 tests, all green; backend suite unaffected (208/208) — Validated in Phase 3
+- ✓ Docker build/run flow verified end-to-end: multi-stage `docker build` succeeds; a single running container serves the static frontend, all `/api/*` REST routes, and `/api/stream/prices` SSE on port 8000; `.env` flow confirmed live for the simulator-default and `LLM_MOCK=true` states plus one real OpenRouter call, with the Massive branch verified by code inspection and its untested-live limitation documented — Validated in Phase 4
+- ✓ `scripts/start_windows.ps1` / `scripts/stop_windows.ps1` proven idempotent — double-run each exits 0 with distinguishable per-run behavior, correct end state, and the `finally-data` volume preserved across a stop/start cycle (exact numeric before/after portfolio comparison); no script defects found, all three flagged `.ps1`-vs-`.sh` divergences resolved as documented non-defects — Validated in Phase 4
+- ✓ Full test suite confirmed green as the milestone's final combined baseline: backend 208/208 pytest + ruff clean, frontend 18 files / 151 tests + `tsc --noEmit` clean, re-affirmed unchanged at Phase 4 sign-off via a source-change gate (no application code touched by verification work) — Validated in Phase 4
 
 ### Active
 
 <!-- This hardening milestone. -->
 
-- [ ] Verify the Docker build/run flow end-to-end (`docker build`, `docker run`, start/stop scripts, `.env` flow) actually works as PLAN.md documents
-- [ ] Keep the full test suite green (backend 208/208, frontend 151/151) through all of the above
+None — all milestone requirements validated. Ready for `/gsd:complete-milestone`.
 
 ### Out of Scope
 
@@ -62,8 +64,8 @@ The app already runs end-to-end locally (live prices, trading, AI chat, visualiz
 |----------|-----------|---------|
 | Merge `agent-teams` into `finally-gsd` before mapping/planning | `agent-teams` had a full, clean implementation of PLAN.md that `finally-gsd` lacked; rebuilding from scratch would duplicate completed work | ✓ Good — clean merge, one trivial conflict |
 | Reconstruct `frontend/src/lib/*` immediately rather than defer to roadmap | Missing files blocked `next build` entirely; the fix was mechanical (derivable from backend contracts + existing tests), not a design decision | ✓ Good — verified via tsc, vitest (17/17), and `next build` |
-| Scope this milestone to localhost-only hardening, no auth/deployment work | User confirmed this stays a local course-completion project, not a production deployment | — Pending |
-| Prioritize frontend test coverage, repo hygiene, DB footguns, and Docker verification | User selected all four gap categories from the codebase audit (`CONCERNS.md`) as priorities, aiming for a "green CI-equivalent bar" | — Pending |
+| Scope this milestone to localhost-only hardening, no auth/deployment work | User confirmed this stays a local course-completion project, not a production deployment | ✓ Good — no auth/deployment scope crept in through Phase 4 |
+| Prioritize frontend test coverage, repo hygiene, DB footguns, and Docker verification | User selected all four gap categories from the codebase audit (`CONCERNS.md`) as priorities, aiming for a "green CI-equivalent bar" | ✓ Good — all four delivered across Phases 1-4, full suite green (208 backend + 151 frontend) |
 | DB-connection footgun fixed via a test-based structural guard (AST source scan), not a rename or runtime guard | Research found the resurrection bug the guard was meant to prevent no longer exists (seed-gate already blocks it); the guard remains valuable as defense-in-depth, keeping `get_connection()`'s "safe to call repeatedly" contract intact | ✓ Good — 208/208 backend tests, guard proven non-vacuous by an inserted-then-reverted violation |
 | `portfolio_snapshots` history capped via an API-side default limit (500) rather than DB pruning; `trades`/`chat_messages` left untouched | Call-graph analysis showed `trades` has no exposing route and `chat_messages` already defaults `limit=20` — only `portfolio_snapshots` had real unbounded exposure | ✓ Good — narrower, evidence-based scope; no data loss risk from pruning |
 | Frontend test coverage: mock `recharts` wholesale (not partial) and zero production refactors, even where the codebase's stated preferred pattern (prop-injection) would have made testing easier | jsdom can't lay out `ResponsiveContainer`; user chose to test 3 context-consuming components (`MainChart`/`Header`/`TickerTape`) as-is rather than refactor them for testability in a coverage-only phase | ✓ Good — 134 new tests, 151/151 frontend green, zero production drift beyond one 2-line export edit |
@@ -86,4 +88,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-07-30 after Phase 3 (Frontend Test Coverage) completion*
+*Last updated: 2026-08-01 after Phase 4 (Deployment Verification & Quality Gate) completion*
