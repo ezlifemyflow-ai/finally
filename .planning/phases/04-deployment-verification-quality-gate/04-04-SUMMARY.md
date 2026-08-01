@@ -101,10 +101,18 @@ Task 1 and Task 2 produced no file changes (no defects found in either script) a
 - **Verification:** The double-run test itself (which invokes the script only through `powershell.exe`) already confirms correct behavior — run 2 took the "already running" branch, which is only possible if this filter genuinely matches.
 - **Committed in:** N/A (no file change)
 
+**3. [Rule 2 - Missing Critical] Corrected stale "Pending" status for DEPLOY-01, DEPLOY-02, DEPLOY-04 in REQUIREMENTS.md**
+- **Found during:** Task 3 (reviewing `.planning/REQUIREMENTS.md` before sign-off)
+- **Issue:** `.planning/REQUIREMENTS.md` still showed DEPLOY-01, DEPLOY-02, and DEPLOY-04 as unchecked/`Pending` in both the checkbox list and the traceability table, even though plans 04-02 and 04-03 had already recorded full PASS evidence for them in `04-VALIDATION.md` (confirmed by re-reading those sections during this plan's Task 3). This is the last plan of the last phase — an inaccurate requirement-tracking file at milestone sign-off is a correctness gap in the milestone's own record, not a cosmetic issue.
+- **Fix:** Checked all four DEPLOY boxes and updated all four traceability table rows to `Complete`, based on the evidence already present in `04-VALIDATION.md` (which this plan itself re-verified is accurate and complete for all six requirement IDs).
+- **Files modified:** `.planning/REQUIREMENTS.md`
+- **Verification:** Cross-checked each DEPLOY section in `04-VALIDATION.md` (`## DEPLOY-01` through `## DEPLOY-04`) shows `✓ PASS` rows with literal command/output evidence before marking the corresponding requirement complete.
+- **Committed in:** part of this plan's metadata commit
+
 ---
 
-**Total deviations:** 2 (1 blocking-fix for worktree environment setup, 1 test-harness artifact investigated and explained — neither touched application or script source)
-**Impact on plan:** No scope creep. Both were necessary to execute the plan's tests accurately in this environment; neither altered `scripts/start_windows.ps1`, `scripts/stop_windows.ps1`, or any application source.
+**Total deviations:** 3 (1 blocking-fix for worktree environment setup, 1 test-harness artifact investigated and explained, 1 missing-critical requirement-tracking correction — none touched application or script source)
+**Impact on plan:** No scope creep. All three were necessary either to execute the plan's tests accurately in this environment or to make the milestone's own requirement-tracking record match reality at sign-off; none altered `scripts/start_windows.ps1`, `scripts/stop_windows.ps1`, or any application source.
 
 ## Issues Encountered
 - The real `finally-data` dev volume held meaningful prior state (positions in AAPL/AMZN/MSFT/NVDA, cash reduced to $231.25) rather than a fresh $10k seed, which the plan's literal "buy 2 NVDA" instruction did not anticipate. Resolved by adapting the trade quantity (see Deviations above); the insufficient-cash rejection itself was recorded as direct evidence that the portfolio service's validation logic works correctly under real constraints.
