@@ -18,10 +18,10 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-07-28)
+See: .planning/PROJECT.md (updated 2026-08-01)
 
-**Core value:** The app already runs end-to-end locally — the one thing that must be true at the end of this milestone is that it's demonstrably solid (tests green, repo clean, no known data-correctness footguns left unaddressed), not just "mostly working."
-**Current focus:** Milestone complete
+**Core value:** The app runs end-to-end locally and, as of v1.0, that has been verified rather than assumed — tests green (208 backend / 151 frontend), repo hygiene restored, the Docker/local-run deployment flow proven live, known data-correctness footguns closed (one surfaced-but-deferred item tracked as backlog, not silently dropped).
+**Current focus:** Planning next milestone
 
 ## Current Position
 
@@ -58,13 +58,7 @@ Last activity: 2026-08-01 — Milestone v1.0 completed and archived
 
 ### Decisions
 
-Decisions are logged in PROJECT.md Key Decisions table.
-Recent decisions affecting current work:
-
-- Init: Merged `agent-teams` branch into `finally-gsd` before roadmapping — full-stack implementation lived there, avoided rebuilding from scratch
-- Init: Reconstructed `frontend/src/lib/{api,format,colors}.ts` immediately (build-breaking `.gitignore` bug), rather than deferring to roadmap phases
-- Init: Scoped this milestone to localhost-only hardening — no auth, no real deployment, no new features
-- Roadmap: Phases grouped by horizontal layer (hygiene, data integrity, frontend tests, deployment) per `standard` project mode — this is a hardening milestone on an already-built app, not new feature slices
+v1.0's decisions are logged in full in PROJECT.md's Key Decisions table (all resolved — no open decisions carried into the next milestone).
 
 ### Pending Todos
 
@@ -84,9 +78,9 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-07-31T10:49:56.133Z
-Stopped at: Phase 4 context gathered
-Resume file: .planning/phases/04-deployment-verification-quality-gate/04-CONTEXT.md
+Last session: 2026-08-01T04:20:52.153Z
+Stopped at: v1.0 milestone completed and archived
+Resume file: none — start the next milestone with /gsd:new-milestone
 
 ## Operator Next Steps
 
