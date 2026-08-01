@@ -37,10 +37,10 @@ Requirements for this hardening milestone. Each maps to roadmap phases. Source: 
 
 ### Deployment Verification
 
-- [ ] **DEPLOY-01**: `docker build` succeeds for the full multi-stage app image
-- [ ] **DEPLOY-02**: `docker run` serves the full app correctly on port 8000 — static frontend, `/api/*` routes, and `/api/stream/prices` SSE all reachable from a single running container
-- [ ] **DEPLOY-03**: `scripts/start_windows.ps1` and `scripts/stop_windows.ps1` work as PLAN.md documents (idempotent, correct volume/port mapping)
-- [ ] **DEPLOY-04**: The `.env` flow (`OPENROUTER_API_KEY`, `MASSIVE_API_KEY`, `LLM_MOCK`) works end-to-end as documented — simulator-by-default, Massive when keyed, mock LLM when flagged
+- [x] **DEPLOY-01**: `docker build` succeeds for the full multi-stage app image
+- [x] **DEPLOY-02**: `docker run` serves the full app correctly on port 8000 — static frontend, `/api/*` routes, and `/api/stream/prices` SSE all reachable from a single running container
+- [x] **DEPLOY-03**: `scripts/start_windows.ps1` and `scripts/stop_windows.ps1` work as PLAN.md documents (idempotent, correct volume/port mapping)
+- [x] **DEPLOY-04**: The `.env` flow (`OPENROUTER_API_KEY`, `MASSIVE_API_KEY`, `LLM_MOCK`) works end-to-end as documented — simulator-by-default, Massive when keyed, mock LLM when flagged
 
 ### Quality Bar
 
@@ -80,10 +80,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DATA-01 | Phase 2 | Complete |
 | DATA-02 | Phase 2 | Complete |
 | DATA-03 | Phase 2 | Complete |
-| DEPLOY-01 | Phase 4 | Pending |
-| DEPLOY-02 | Phase 4 | Pending |
-| DEPLOY-03 | Phase 4 | Pending |
-| DEPLOY-04 | Phase 4 | Pending |
+| DEPLOY-01 | Phase 4 | Complete |
+| DEPLOY-02 | Phase 4 | Complete |
+| DEPLOY-03 | Phase 4 | Complete |
+| DEPLOY-04 | Phase 4 | Complete |
 | QUAL-01 | Phase 4 | Complete |
 | QUAL-02 | Phase 4 | Complete |
 

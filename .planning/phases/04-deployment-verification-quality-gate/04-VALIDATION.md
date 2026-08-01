@@ -1,7 +1,7 @@
 ---
 phase: 4
 slug: deployment-verification-quality-gate
-status: draft
+status: complete
 created: 2026-07-31
 ---
 
@@ -291,7 +291,150 @@ is idempotent (running it twice in a row produces no errors and leaves the corre
 correct volume and port mapping, and the `finally-data` data volume preserved across a stop. Maps to
 **ROADMAP success criterion 3**.
 
-_Pending — recorded by plan 04-04._
+**Recorded by plan 04-04 on 2026-08-01.** All probes below ran against the existing `finally:latest`
+image (built under DEPLOY-01, `7da465e8a6a2`) and the real dev volume `finally-data`.
+
+### Before-state and preflight
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| Pre-existing Docker inventory | `docker ps -a --format "{{.Names}} \| {{.Status}} \| {{.Ports}}"` | `finally \| Exited (143) 14 hours ago \|` plus unrelated `prelegal-frontend-1`, `prelegal-backend-1`, `kanban-studio`, `keen_mayer` (all `Exited`, none named `finally`-adjacent) | — |
+| `finally-data` volume pre-existed | `docker volume ls --format "{{.Name}}"` | `finally-data` (only volume) | — |
+| A stopped `finally` container from an earlier session existed and was removed via the stop script so run 1 below exercises the create-and-run branch | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/stop_windows.ps1` | `Stopping container 'finally'...` / `Removing container 'finally'...` / `Stopped. Data volume 'finally-data' was left intact.` — exit 0 | ✓ PASS |
+| Clean state confirmed: no `finally` container, host port 8000 free, `finally-data` still present | `docker ps -a --format "{{.Names}}" \| grep -c '^finally$'` → `0`; `docker ps --format "{{.Names}} {{.Ports}}"` → empty; `docker volume ls --format "{{.Name}}" \| grep -c '^finally-data$'` → `1` | as stated | ✓ PASS |
+
+**Worktree-only procedural note (not a script/app defect):** this execution runs inside an isolated git
+worktree, which does not check out gitignored files. `.env` (gitignored, `.env.example` committed) was
+therefore absent at the worktree root, and `start_windows.ps1`'s preflight guard correctly exited 1 with
+its two documented `Write-Warning` lines on the first attempt. `.env` was copied verbatim from the main
+checkout's repo root into the worktree root so the scripts' preflight guard could pass — a normal,
+non-worktree checkout of this repo already has `.env` present, so this is purely an artifact of the
+isolated execution environment, not a defect in either script. No `.env` content is reproduced anywhere
+in this file.
+
+### 1. `start_windows.ps1` double-run
+
+| Run | Command | Exit code | Distinguishing stdout | Status |
+|-----|---------|-----------|------------------------|--------|
+| 1 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start_windows.ps1` | `0` | `Image 'finally' already exists (use -Build to force a rebuild).` / `Creating and starting container 'finally'...` | ✓ PASS |
+| 2 | same invocation | `0` | `Image 'finally' already exists (use -Build to force a rebuild).` / `Container 'finally' is already running.` — no `docker run` name-conflict error | ✓ PASS |
+
+| Check | Command | Result | Status |
+|-------|---------|--------|--------|
+| Exactly one running `finally` container after run 2 | `docker ps --filter "name=^/finally$" --format "{{.Names}}" \| wc -l` | `1` | ✓ PASS |
+| App genuinely serving after the double start (not just running-but-broken) | `curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/health` | `200` | ✓ PASS |
+
+### 2. `stop_windows.ps1` double-run
+
+| Run | Command | Exit code | Distinguishing stdout | Status |
+|-----|---------|-----------|------------------------|--------|
+| 1 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/stop_windows.ps1` | `0` | `Stopping container 'finally'...` / `Removing container 'finally'...` / `Stopped. Data volume 'finally-data' was left intact.` | ✓ PASS |
+| 2 | same invocation | `0` | `Container 'finally' does not exist. Nothing to do.` — early-exit branch taken | ✓ PASS |
+
+| Check | Command | Result | Status |
+|-------|---------|--------|--------|
+| No `finally` container after both stop runs | `docker ps -a --filter "name=^/finally$" --format "{{.Names}}"` | empty | ✓ PASS |
+| `finally-data` volume still inspectable (intact) after both stop runs | `docker volume inspect finally-data --format "{{.Name}}"` | `finally-data` | ✓ PASS |
+
+### 3. Volume persistence — D-04, second half (real `finally-data` dev volume)
+
+This uses the real, long-lived `finally-data` volume — distinct from plan 04-02's fresh-seed check
+against the throwaway `finally-fresh-data` volume, per D-04's requirement that the two never be
+conflated.
+
+**Deviation from the plan's literal "buy 2 NVDA" instruction (Rule-1-class adaptation, not a defect).**
+`finally-data` is the real, actively-used local dev volume, not a fresh $10k seed: at the time this task
+ran it already carried prior manual-use state (`cash_balance: $231.2549999999991`, open positions in
+AAPL/AMZN/MSFT/NVDA). Buying 2 NVDA shares at the quoted price (~$798.86) would have cost ~$1,597.72,
+exceeding the $231.25 available — the trade was correctly rejected: `POST /api/portfolio/trade`
+`{"ticker":"NVDA","quantity":2,"side":"buy"}` → `400` `{"detail":"Insufficient cash: buying 2 shares of
+NVDA at $798.86 costs $1,597.72, but available cash is $231.25."}`. The quantity was adapted to `0.25`
+shares (cost ≈ $199.72, within the $231.25 available), keeping the same ticker (NVDA, on the default
+watchlist) and the same verification methodology — an exact numeric before/after comparison of
+`cash_balance`, NVDA `quantity`/`avg_cost`, and snapshot count across the stop/start cycle. This is the
+portfolio service's insufficient-cash validation working correctly, not a script or application defect.
+
+| State | `cash_balance` | NVDA `quantity` | NVDA `avg_cost` | `/api/portfolio/history` snapshot count |
+|-------|-----------------|-------------------|-------------------|-------------------------------------------|
+| Pre-trade baseline (prior dev-session state) | `231.2549999999991` | `0.5` (pre-existing) | `832.47` (pre-existing) | `143` |
+| Post-trade, pre-stop | `31.544999999999078` | `0.75` | `821.2600000000001` | `145` |
+| Post-restart | `31.544999999999078` | `0.75` | `821.2600000000001` | `145` |
+
+`cash_balance`, NVDA `quantity`, and NVDA `avg_cost` are **numerically identical** pre-stop → post-restart.
+Snapshot count held at `145` (≥ the pre-stop `145`, satisfying "at least as many").
+
+Commands:
+- Trade: `curl -s -X POST http://localhost:8000/api/portfolio/trade -H "Content-Type: application/json" -d '{"ticker":"NVDA","quantity":0.25,"side":"buy"}'` → `{"trade":{"id":"af274415-8dc1-427a-87d9-e940f3cfab89","ticker":"NVDA","side":"buy","quantity":0.25,"price":798.84,...},"portfolio":{"cash_balance":31.544999999999078,...,"quantity":0.75,"avg_cost":821.2600000000001,...}}`
+- Post-restart read: `curl -s http://localhost:8000/api/portfolio` → `{"cash_balance":31.544999999999078,...,{"ticker":"NVDA","quantity":0.75,"avg_cost":821.2600000000001,...}}`
+- Snapshot counts: `curl -s http://localhost:8000/api/portfolio/history \| grep -o '"id"' \| wc -l` → `143` (pre-trade) / `145` (post-trade) / `145` (post-restart)
+
+**Restart branch confirmation:** the post-stop `start_windows.ps1` run printed
+`Creating and starting container 'finally'...` (not `Starting existing container ...`), confirming the
+three-branch state machine correctly took the create-and-run branch because the stop script had removed
+the container — direct evidence the state machine behaves as `04-PATTERNS.md` documents it should.
+
+### Port and volume mapping
+
+`docker inspect finally --format "{{json .HostConfig.PortBindings}} {{json .Mounts}}"` →
+`{"8000/tcp":[{"HostIp":"","HostPort":"8000"}]} [{"Type":"volume","Name":"finally-data","Source":"/var/lib/docker/volumes/finally-data/_data","Destination":"/app/db","Driver":"local","Mode":"z","RW":true,"Propagation":""}]`
+
+Agrees exactly with `docker-compose.yml`'s declarations (`ports: - "8000:8000"`, `volumes: -
+finally-data:/app/db`) — host `8000` → container `8000`, volume `finally-data` mounted at `/app/db`. No
+bare `docker inspect finally` was ever run; no `OPENROUTER_API_KEY` value appears anywhere in this file.
+
+### Script divergences from the `.sh` twins
+
+Three hypotheses were flagged during pattern mapping. All three are resolved below.
+
+1. **Container-name filter regex** (`.ps1` uses `name=^/$ContainerName$`, `.sh` uses
+   `name=^${CONTAINER_NAME}$`). Tested directly against the running container:
+   `docker ps --filter "name=^/finally$" --format "{{.Names}}"` → `finally`;
+   `docker ps --filter "name=^finally$" --format "{{.Names}}"` → `finally`. Both anchored forms match.
+   **Classification: documented non-defect.** Docker matches `--filter name=` against the API-level
+   container name, which itself carries a leading slash, so both anchored regex forms are equivalent.
+   *Procedural note:* an initial test of the leading-slash form issued through the Bash tool's
+   Git-Bash/MSYS layer returned an empty result — MSYS auto-converts a bare leading `/` as if it were a
+   POSIX path root, which is a Bash-tool artifact, not real PowerShell/Docker behavior. Re-running the
+   identical filter via `powershell.exe -NoProfile -Command "docker ps --filter 'name=^/finally$' ..."`
+   and via Bash with `MSYS_NO_PATHCONV=1` both returned `finally`. The double-run test itself invokes the
+   script only through `powershell.exe` and is unaffected by this Bash-only artifact — run 2 correctly
+   took the "already running" branch above, which is only possible if this filter genuinely matches.
+2. **Multi-line `docker images -q`.** `docker images -q finally` → `7da465e8a6a2` (single line);
+   `docker images -q finally \| wc -l` → `1`. **Classification: documented non-defect.** Only one line was
+   returned in this environment (a single `finally:latest` tag exists), so
+   `$imageExists = (docker images -q $ImageName) -ne ""` evaluates correctly regardless; both double-run
+   tests above already show the "already exists" branch behaving correctly on both runs, which is the
+   direct behavioral evidence the branch evaluated correctly.
+3. **Port/volume agreement with `docker-compose.yml`.** See "Port and volume mapping" above — confirmed
+   matching with no drift. **Classification: non-defect**, agreement confirmed.
+
+### Inline fixes
+
+**No defects found.** Both scripts behaved exactly as documented across all four invocations (start ×2,
+stop ×2) and the persistence cycle. `git status --short -- scripts/start_windows.ps1
+scripts/stop_windows.ps1` → empty (no output) — neither script was edited. The `.DESCRIPTION` idempotency
+and volume-preservation claims in both scripts' comment-based help blocks were already accurate and
+required no correction.
+
+**`$ErrorActionPreference` divergence (raised in `stop_windows.ps1`'s task).** `stop_mac.sh` has
+`set -euo pipefail`; `stop_windows.ps1` sets no `$ErrorActionPreference`. The double-run test above
+passed cleanly (both runs exit 0 with the documented distinguishing output), so the stated DEPLOY-03
+contract — "running each twice in a row produces no errors and leaves the correct end state" — holds. No
+false-success path (a run where `docker stop`/`docker rm` fails yet the script still prints "Stopped..."
+and exits 0) was observed or demonstrated. **Classification: documented non-defect** — a robustness
+divergence from the `.sh` twin's `set -euo pipefail`, not a violation of the criterion. No speculative
+edit was made on this basis alone, per the plan's explicit instruction not to.
+
+**Source-change tracking for Task 3's re-verification gate:** Tasks 1 and 2 of this plan together
+touched **no** path under `backend/app`, `backend/db`, or `frontend/src`.
+
+### End state left by this plan
+
+Container **stopped and removed** (the natural end of the stop-twice test in Task 2), `finally-data`
+**intact**. Confirmed immediately before writing this section:
+`docker ps -a --filter "name=^finally$" --format "{{.Names}}"` → empty;
+`docker volume inspect finally-data --format "{{.Name}}"` → `finally-data`. A single
+`scripts/start_windows.ps1` invocation restores the running app.
 
 ---
 
@@ -546,6 +689,15 @@ count measured after Phase 2. Maps to the **first half of ROADMAP success criter
 predates this phase, and it is host-only: the runtime image is `python:3.12-slim`, where the policy
 is not deprecated. No assertion was relaxed and no warning filter was added to make this suite green.
 
+**Source-change gate (plan 04-04, run at sign-off).** `git diff --name-only -- backend/app backend/db
+frontend/src` → empty. `git log --name-only --pretty=format: 2009b0b..HEAD -- backend/app backend/db
+frontend/src \| sort -u` → empty (`2009b0b` = `docs(phase-03): evolve PROJECT.md after phase completion`,
+confirmed HEAD immediately before Phase 4 via `git log --oneline -1 2009b0b`). Both commands returned
+empty, so **no application source was touched anywhere in Phase 4** and the figures above are the
+**Wave-1 figures, re-affirmed unchanged at sign-off** — not a post-fix re-measurement. This agrees with
+what plans 04-01 through 04-03 and Tasks 1-2 of this plan each independently reported about their own
+inline-fix activity (all: "no defects found," no application source modified).
+
 ---
 
 ## QUAL-02
@@ -572,6 +724,12 @@ correctly **not** collected as a suite — it does not appear in the runner's 18
 expected file count, not 19. Independently confirmed:
 `find frontend/src -name "*.test.ts" -o -name "*.test.tsx" | wc -l` → `18`.
 
+**Source-change gate (plan 04-04, run at sign-off).** Same gate as QUAL-01, evaluated once for both
+sections: `git diff --name-only -- backend/app backend/db frontend/src` → empty;
+`git log --name-only --pretty=format: 2009b0b..HEAD -- backend/app backend/db frontend/src \| sort -u`
+→ empty. Both empty, so the frontend figures above are also the **Wave-1 figures, re-affirmed unchanged
+at sign-off**, not a post-fix re-measurement.
+
 ---
 
 ## Environment Notes
@@ -590,4 +748,92 @@ Recorded so later plans and any re-run can reproduce these numbers rather than g
 
 ## Sign-Off
 
-**Status:** in progress — QUAL-01 and QUAL-02 recorded; DEPLOY sections pending plans 04-02 through 04-04.
+**Status:** ✅ **complete** — signed off 2026-08-01 (plan 04-04) on measured results across all six
+requirement IDs. This is the milestone's final quality gate.
+
+### Requirement-ID-to-ROADMAP-criterion mapping
+
+`.planning/ROADMAP.md` lists 5 numbered Phase 4 success criteria; `.planning/REQUIREMENTS.md` lists 6
+requirement IDs. Criterion 5 ("Full backend pytest suite (192+/192) and full frontend vitest suite pass
+together as the final combined baseline") covers **both** QUAL-01 and QUAL-02, which is the source of the
+5-vs-6 count difference (see the Section-to-Criterion table at the top of this file):
+
+| Requirement ID | ROADMAP criterion | Recorded by |
+|-----------------|---------------------|-------------|
+| DEPLOY-01 | 1 | plan 04-02 |
+| DEPLOY-02 | 2 | plan 04-02 |
+| DEPLOY-03 | 3 | plan 04-04 |
+| DEPLOY-04 | 4 | plan 04-03 |
+| QUAL-01 | 5 (first half) | plan 04-01, re-affirmed at sign-off by plan 04-04 |
+| QUAL-02 | 5 (second half) | plan 04-01, re-affirmed at sign-off by plan 04-04 |
+
+### Measured figures per requirement ID
+
+- **DEPLOY-01** — `docker build -t finally .` → **exit 0**, **~72 seconds** wall-clock, resulting image
+  `finally:latest` (`7da465e8a6a2`, 885MB). Both stages (`node:20-slim` frontend export,
+  `python:3.12-slim` backend `uv sync --frozen`) genuinely executed (not cache replays). No defects; no
+  `Dockerfile`/`.dockerignore` edit.
+- **DEPLOY-02** — 9 documented `/api/*` routes (PLAN.md §8) plus the static export at `/`, all reachable
+  from one container with correct status codes (200/201/204 as appropriate) and correct content types;
+  `/api/stream/prices` SSE stream verified with **12** `data:` frames observed in a 6-second window at the
+  documented ~500ms cadence. Fresh-volume seed check: **$10,000.00** cash, **0** positions, exactly the
+  10 documented default tickers. No defects; no `backend/app`/`backend/db`/`frontend/src` file modified.
+- **DEPLOY-03** — four script invocations (`start_windows.ps1` ×2, `stop_windows.ps1` ×2), **all exit 0**,
+  each pair showing distinguishable per-run behavior (create-and-run vs. already-running;
+  stop/remove/intact vs. does-not-exist early-exit). Persistence before/after (real `finally-data`
+  volume): `cash_balance` **31.544999999999078**, NVDA `quantity` **0.75**, NVDA `avg_cost`
+  **821.2600000000001** — numerically identical pre-stop and post-restart; snapshot count held at
+  **145**. Port/volume mapping (`docker inspect --format`) matches `docker-compose.yml` exactly
+  (8000→8000, `finally-data` at `/app/db`). All three flagged `.ps1`-vs-`.sh` divergences resolved as
+  documented non-defects (leading-slash filter, multi-line `docker images -q`,
+  `$ErrorActionPreference`) — none required a code change. No defects; neither `.ps1` script was edited.
+- **DEPLOY-04** — three live-tested `.env` states (simulator default, `LLM_MOCK=true`, real
+  OpenRouter/Cerebras call made exactly once per D-03) all behaved exactly as documented; the Massive
+  path (`MASSIVE_API_KEY` set) was **verified by code inspection only** — no Massive/Polygon API key is
+  available in this environment, so `MassiveDataSource` was never exercised at runtime (its sibling
+  branch of the same conditional, the selection logic, and its ABC conformance were all confirmed; its
+  unit tests are part of the 208-passing QUAL-01 suite). No defects; no application source modified.
+- **QUAL-01** — `cd backend && uv run --extra dev pytest -q` → **208 passed, 0 failed**, **27.21s**
+  (≥ 208 post-Phase-2 count, > 192 contractual floor); `ruff check` → exit 0. **Source-change gate ran at
+  sign-off and returned empty** (`git diff --name-only` and `git log --name-only 2009b0b..HEAD`, both
+  scoped to `backend/app`/`backend/db`/`frontend/src`) — these are the **Wave-1 figures, re-affirmed
+  unchanged**, not a post-fix re-measurement.
+- **QUAL-02** — `cd frontend && npm test` → **18 test files passed (18), 151 tests passed (151)**,
+  **5.19s**, 0 failures; `npx tsc --noEmit` → **exit 0**. Same source-change gate as QUAL-01, same empty
+  result — the **Wave-1 figures, re-affirmed unchanged**.
+
+### Final Docker end state
+
+Container `finally` **removed** (stopped and `rm`'d by the last `stop_windows.ps1` run in Task 2), the
+`finally-data` volume **intact** and untouched (`docker volume inspect finally-data` succeeds). A single
+`scripts/start_windows.ps1` invocation brings the app back up on `http://localhost:8000` with all prior
+portfolio/trade/chat data preserved.
+
+### Caveats stated explicitly (so a reader does not have to discover them)
+
+- **Massive/Polygon path (DEPLOY-04, state 4):** not live-tested anywhere in this phase — no
+  `MASSIVE_API_KEY` credential is available in this environment. Verified by code inspection of
+  `backend/app/market/factory.py`'s two-branch selection logic, `MassiveDataSource`'s ABC conformance, and
+  its existing unit test coverage (part of the 208-passing QUAL-01 suite). Per CONTEXT.md's Deferred
+  Ideas, live-testing this path is deferred indefinitely, not merely postponed within this milestone.
+- **`scripts/start_mac.sh` / `scripts/stop_mac.sh`** were deliberately **not verified** in this phase —
+  no macOS environment is available. This is out of scope for Phase 4 specifically (ROADMAP.md's Phase 4
+  success criteria name only the Windows scripts), not a gap in the project as a whole.
+- **Real-LLM call (DEPLOY-04, state 3)** was a deliberate one-time manual verification (CONTEXT.md D-03),
+  not added to any automated suite — the project's standing exclusion of the real LLM network path from
+  `pytest`/`vitest`/Playwright (cost/nondeterminism) is unchanged.
+- **Worktree-only `.env` copy (DEPLOY-03):** this plan executed inside an isolated git worktree that does
+  not check out gitignored files; `.env` was copied verbatim from the main checkout so the scripts'
+  preflight guard could run. A normal (non-worktree) checkout already has `.env` present — this is not a
+  script defect and required no code change.
+- **Whole-directory secret-material grep:** the case-insensitive extended-regex check for OpenRouter-key
+  shaped strings, run recursively over the whole phase directory, matches lines in `04-01-PLAN.md` /
+  `04-02-PLAN.md` / `04-03-PLAN.md` / `04-04-PLAN.md` / `04-02-SUMMARY.md` / `04-03-SUMMARY.md`. Every
+  match is that check's own literal pattern text, quoted verbatim as part of those files' documented
+  acceptance-criteria commands (self-referential), not an actual credential value. The same check scoped
+  to this file alone returns no output, and no real API key value was ever pasted into any evidence file
+  in this phase.
+
+No pending-status placeholder remains anywhere in this file (every prior underscore-prefixed placeholder
+this document ever carried has been replaced with measured evidence above). Every one of the six
+requirement-ID sections above contains at least one literal command paired with literal output.
