@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Repository Hygiene & Documentation Accuracy** - Untrack accidentally-committed binaries/dependencies and fix a stale doc claim (completed 2026-07-28)
 - [x] **Phase 2: Data Integrity Hardening** - Close the DB-connection footgun and add growth guardrails for unbounded tables and the watchlist (completed 2026-07-29)
 - [x] **Phase 3: Frontend Test Coverage** - Add unit test coverage for all 13 currently-untested components and hooks (completed 2026-07-30)
-- [ ] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green
+- [x] **Phase 4: Deployment Verification & Quality Gate** - Verify the Docker/local-run flow works as documented and confirm the full test suite is green (completed 2026-08-01)
 
 ## Phase Details
 
@@ -125,7 +125,7 @@ Plans:
 
 **Wave 4** *(blocked on 04-03)*
 
-- [ ] 04-04-PLAN.md — Double-run idempotency of `start_windows.ps1`/`stop_windows.ps1`, volume-persistence check across a stop/start cycle, `.sh`-twin divergence resolution, cleanup audit and final sign-off (DEPLOY-03)
+- [x] 04-04-PLAN.md — Double-run idempotency of `start_windows.ps1`/`stop_windows.ps1`, volume-persistence check across a stop/start cycle, `.sh`-twin divergence resolution, cleanup audit and final sign-off (DEPLOY-03)
 
 ## Progress
 
@@ -137,4 +137,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Repository Hygiene & Documentation Accuracy | 1/1 | Complete   | 2026-07-28 |
 | 2. Data Integrity Hardening | 3/3 | Complete   | 2026-07-29 |
 | 3. Frontend Test Coverage | 7/7 | Complete   | 2026-07-30 |
-| 4. Deployment Verification & Quality Gate | 3/4 | In Progress|  |
+| 4. Deployment Verification & Quality Gate | 4/4 | Complete   | 2026-08-01 |
