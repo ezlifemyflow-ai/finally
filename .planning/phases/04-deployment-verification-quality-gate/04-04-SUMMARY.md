@@ -120,3 +120,10 @@ Phase 4 is fully signed off: all six requirement IDs (DEPLOY-01 through DEPLOY-0
 ---
 *Phase: 04-deployment-verification-quality-gate*
 *Completed: 2026-08-01*
+
+## Self-Check: PASSED
+
+- FOUND: `.planning/phases/04-deployment-verification-quality-gate/04-VALIDATION.md`
+- FOUND: `.planning/phases/04-deployment-verification-quality-gate/04-04-SUMMARY.md`
+- FOUND: commit `e96a875` (docs(04-04): record DEPLOY-03 evidence and sign off 04-VALIDATION.md)
+- FOUND: commit `249bb64` (docs(04-04): complete deployment verification sign-off plan)
